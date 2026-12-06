@@ -86,22 +86,10 @@ struct GuidePills: View {
         .animation(.easeOut(duration: 0.2), value: coach.problems)
     }
 
-    /// The scan's label in the current language ("coffee" → "القهوة").
+    /// The scan's label, e.g. "coffee cup".
     static func displayLabel(_ label: String?) -> String {
-        guard var label else { return tr("subject", "الهدف") }
+        guard var label else { return "subject" }
         if label.lowercased().hasPrefix("the ") { label = String(label.dropFirst(4)) }
-        guard UserDefaults.standard.string(forKey: "language") == "ar" else { return label }
-        let arabic: [String: String] = [
-            "person": "الشخص", "people": "الناس", "child": "الطفل", "baby": "الطفل",
-            "coffee": "القهوة", "cup": "الكوب", "mug": "الكوب", "beverage": "المشروب", "drink": "المشروب",
-            "tea": "الشاي", "food": "الأكل", "dessert": "الحلى", "cake": "الكيكة", "fruit": "الفواكه",
-            "plant": "النبتة", "flower": "الورد", "tree": "الشجرة", "sky": "السما", "sunset": "الغروب",
-            "car": "السيارة", "cat": "القطوة", "dog": "الكلب", "bird": "الطير", "book": "الكتاب",
-            "furniture": "الأثاث", "chair": "الكرسي", "table": "الطاولة", "sofa": "الكنبة",
-            "building": "المبنى", "toy": "اللعبة", "shoes": "الجوتي", "watch": "الساعة",
-        ]
-        if let exact = arabic[label] { return exact }
-        if let part = label.split(separator: " ").last.map(String.init), let match = arabic[part] { return match }
         return label
     }
 

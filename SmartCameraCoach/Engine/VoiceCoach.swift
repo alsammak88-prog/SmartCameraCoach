@@ -24,7 +24,7 @@ final class VoiceCoach: NSObject, ObservableObject {
     /// Each recognition gets a number, so late callbacks from a stopped one are ignored.
     private var generation = 0
 
-    private static let shutterWords = ["صور", "صوّر", "سور", "صوري", "cheese", "shoot", "capture", "snap", "photo"]
+    private static let shutterWords = ["shoot", "capture", "snap", "photo", "cheese"]
 
     // MARK: - Speaking
 
@@ -38,8 +38,8 @@ final class VoiceCoach: NSObject, ObservableObject {
         lastSpokenAt = Date()
         prepareAudio()
         let utterance = AVSpeechUtterance(string: line)
-        let arabic = !english && UserDefaults.standard.string(forKey: "language") == "ar"
-        utterance.voice = AVSpeechSynthesisVoice(language: arabic ? "ar-SA" : "en-US")
+        _ = english
+        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.05
         if synth.isSpeaking { synth.stopSpeaking(at: .word) }
         synth.speak(utterance)
@@ -74,8 +74,7 @@ final class VoiceCoach: NSObject, ObservableObject {
 
     private func beginRecognition() {
         stopListening()
-        let arabic = UserDefaults.standard.string(forKey: "language") == "ar"
-        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: arabic ? "ar-SA" : "en-US"))
+        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
             ?? SFSpeechRecognizer()
         guard let recognizer, recognizer.isAvailable else { return }
         self.recognizer = recognizer

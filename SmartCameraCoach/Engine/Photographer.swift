@@ -33,7 +33,14 @@ enum ExposureAdvice {
     case fine, protectHighlights, brighten
 }
 
+/// The photographer's first decision about the current framing.
+@Generable
+enum FramingVerdict {
+    case keep, refine, rework
+}
+
 /// A professional photographer's reading of the scene and plan for it.
+
 @Generable
 struct ShotPlan {
     @Guide(description: "The main subject in 1 to 3 words, for example 'espresso cup' or 'the boy'")
@@ -52,7 +59,9 @@ struct ShotPlan {
     var lens: ShotLens
     @Guide(description: "protectHighlights when a white or bright area is burning out, brighten when the subject is too dark, otherwise fine")
     var exposure: ExposureAdvice
-    @Guide(description: "The single most useful thing to change, as an instruction of at most 10 words, specific to this scene")
+    @Guide(description: "keep: the framing is already good, only shoot. refine: one small change fixes it. rework: the angle or arrangement is wrong and needs a new approach. Do not choose keep to be polite.")
+    var verdict: FramingVerdict
+    @Guide(description: "The single most useful thing to change, as an instruction of at most 10 words, specific to this scene. For keep, say what to protect while shooting.")
     var tip: String
 }
 
@@ -107,6 +116,14 @@ enum Photographer {
     - People: eyes sharp and on the upper third, light from the front or side on the face, never a window behind them.
     - Children: get down to their eye level and shoot many frames.
     - Rooms and landscapes: keep vertical lines straight and the horizon level.
+
+    Angle before crop: before telling the beginner to zoom in or crop, ask whether moving the camera \
+    (lower, higher, a step left or right, turning the subject) would fix it. A different angle changes how the \
+    objects line up with each other, which a crop cannot do.
+
+    Be honest, not flattering. Decide first: keep (already good), refine (one small change) or rework \
+    (the angle or arrangement is wrong). Name the real problem in plain words and give one action. \
+    Do not praise a weak frame to be nice.
 
     The tip is one concrete action for this scene, never generic advice.
     """

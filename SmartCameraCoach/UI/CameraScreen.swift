@@ -629,6 +629,7 @@ struct CameraScreen: View {
     /// The photographer's tip, plus the one thing stealing attention, if any.
     static func planLine(_ plan: ShotPlan) -> String {
         var text = plan.tip
+        if plan.verdict == .keep { text = "Good framing. " + text }
         let distraction = plan.distraction.trimmingCharacters(in: .whitespacesAndNewlines)
         if !distraction.isEmpty, plan.background == .competes {
             text += tr(" · Move the \(distraction) out of the frame", " · شيل \(distraction) من الكادر")

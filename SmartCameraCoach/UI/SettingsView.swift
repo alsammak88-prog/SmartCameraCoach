@@ -7,7 +7,6 @@ struct SettingsView: View {
     @AppStorage("autoApply") private var autoApply = false
     @AppStorage("showGuide") private var showGuide = true
     @AppStorage("tipDetail") private var tipDetail = "beginner"
-    @AppStorage("language") private var language = "en"
     @AppStorage("voiceGuide") private var voiceGuide = false
     @AppStorage("voiceShutter") private var voiceShutter = false
 
@@ -20,7 +19,7 @@ struct SettingsView: View {
                 }
                 Section {
                     Toggle(tr("Spoken guidance", "إرشاد صوتي"), isOn: $voiceGuide)
-                    Toggle(tr("Voice shutter: say \"shoot\"", "التصوير بالصوت: قل \"صوّر\""), isOn: $voiceShutter)
+                    Toggle(tr("Voice shutter: say \"shoot\""), isOn: $voiceShutter)
                 } footer: {
                     Text(tr("Voice shutter listens on the phone only, nothing is sent anywhere.",
                             "التصوير بالصوت يسمع داخل الجوال فقط، وما يرسل شي لأي مكان."))
@@ -29,10 +28,6 @@ struct SettingsView: View {
                     Picker(tr("Tip detail", "مستوى التفاصيل"), selection: $tipDetail) {
                         Text(tr("Beginner", "مبتدئ")).tag("beginner")
                         Text(tr("Advanced", "متقدم")).tag("advanced")
-                    }
-                    Picker(tr("Language", "اللغة"), selection: $language) {
-                        Text("English").tag("en")
-                        Text("العربية").tag("ar")
                     }
                 }
             }
