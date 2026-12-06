@@ -174,6 +174,12 @@ struct CameraScreen: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.yellow)
                 }
+            } else if let detected = coach.detectedScene {
+                Button { openPanel(.scene) } label: {
+                    Label(Self.sceneName(detected), systemImage: "sparkles")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
             }
             if aspect != "4:3" {
                 Button { openPanel(.aspect) } label: {

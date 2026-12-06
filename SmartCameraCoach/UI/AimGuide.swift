@@ -78,8 +78,14 @@ struct GuidePills: View {
     var body: some View {
         VStack(spacing: 6) {
             if coach.allAligned {
-                pill(tr("Perfect, take the photo", "ممتاز، صوّر"), "checkmark.circle.fill", .green)
+                pill(tr("Perfect, take the photo", "ممتاز، صوّر") + scoreText, "checkmark.circle.fill", .green)
             } else if coach.frameBox != nil {
+                if coach.frameAligned && !coach.problems.isEmpty {
+                    pill(tr("Framed well, but", "الإطار مضبوط، بس") + scoreText, "exclamationmark.circle.fill", .white)
+                }
+                ForEach(coach.problems, id: \.self) { problem in
+                    pill(text(for: problem), icon(for: problem), .orange)
+                }
                 if let stop = coach.zoomHint {
                     Button {
                         coach.setLens(stop)
@@ -107,13 +113,38 @@ struct GuidePills: View {
                              "arrow.up.to.line", .yellow)
                     }
                 }
-                if coach.busyBackground {
-                    pill(tr("Busy background: step back and use 2x", "الخلفية مزدحمة: ارجع خطوة واستخدم 2x"),
-                         "square.on.square.dashed", .orange)
-                }
             }
         }
         .animation(.easeOut(duration: 0.2), value: coach.allAligned)
+        .animation(.easeOut(duration: 0.2), value: coach.problems)
+    }
+
+    private var scoreText: String {
+        coach.shotScore.map { "  \($0)/100" } ?? ""
+    }
+
+    private func text(for problem: CoachModel.ShotProblem) -> String {
+        switch problem {
+        case .busyBackground:
+            return tr("Busy background: lower the phone so the wall is behind, or step back and use 2x",
+                      "الخلفية زحمة: نزّل الجوال لين يصير الجدار ورا، أو ارجع خطوة واستخدم 2x")
+        case .tooManyThings:
+            return tr("Too many things in the shot: clear around the subject or move closer",
+                      "أغراض وايد بالصورة: شيل اللي حول الهدف أو قرّب")
+        case .subjectSmall:
+            return tr("The subject is small: move closer", "الهدف صغير: قرّب منه")
+        case .weakShot:
+            return tr("Try a lower angle or another side", "جرّب زاوية أوطى أو من جهة ثانية")
+        }
+    }
+
+    private func icon(for problem: CoachModel.ShotProblem) -> String {
+        switch problem {
+        case .busyBackground: return "square.on.square.dashed"
+        case .tooManyThings: return "square.grid.3x3.fill"
+        case .subjectSmall: return "arrow.up.left.and.arrow.down.right"
+        case .weakShot: return "camera.rotate"
+        }
     }
 
     private func pill(_ text: String, _ systemImage: String, _ color: Color) -> some View {

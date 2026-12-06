@@ -49,6 +49,16 @@ final class Framer {
         var rotationY: Double
         var zoom: Double
         var backgroundClutter: Double   // 0 plain to 1 very busy, behind the subject in the chosen frame
+        var view: ViewQuality = ViewQuality()
+    }
+
+    /// How good the whole current view is as a photo, not just the best crop inside it.
+    struct ViewQuality {
+        var aesthetics: Double?   // Apple's score, about -1 (poor) to 1 (great)
+        var clutter: Double = 0   // 0 plain to 1 very busy, outside the subject
+        var objects: Int = 0      // separate things Apple's model sees in the foreground
+        var subjectFill: Double = 0
+        var labels: [String] = []
     }
 
     var onResult: ((Result) -> Void)?
@@ -98,7 +108,7 @@ final class Framer {
             self.lock.withLock { self.busy = false }
             let result = Result(crop: found.crop, subject: found.subject,
                                 rotationX: motion.rotationX, rotationY: motion.rotationY, zoom: zoom,
-                                backgroundClutter: found.clutter)
+                                backgroundClutter: found.clutter, view: found.view)
             DispatchQueue.main.async { self.onResult?(result) }
         }
     }
@@ -106,8 +116,9 @@ final class Framer {
     // MARK: - Search
 
     private func analyze(_ image: CGImage, currentBox: CGRect?, zoom: Double, maxZoom: Double)
-        async -> (crop: CGRect?, subject: Subject?, clutter: Double) {
-        let subject = findSubject(in: image)
+        async -> (crop: CGRect?, subject: Subject?, clutter: Double, view: ViewQuality) {
+        let scan = findSubject(in: image)
+        let subject = scan.subject
         let maps = Self.makeMaps(image)
         let minScale = CGFloat(max(0.45, zoom / max(maxZoom, 1)))
         let full = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -153,13 +164,21 @@ final class Framer {
             }
             scored.append((rect, total))
         }
-        guard var best = scored.max(by: { $0.1 < $1.1 }) else { return (nil, subject, 0) }
+        // Judge the whole view as it is now.
+        var view = ViewQuality()
+        view.aesthetics = await aesthetics(image)
+        view.clutter = maps.map { Self.clutter(full, subject: subject, maps: $0) } ?? 0
+        view.objects = scan.objects
+        view.labels = scan.labels
+        view.subjectFill = subject.map { Double($0.rect.width * $0.rect.height) } ?? 0
+
+        guard var best = scored.max(by: { $0.1 < $1.1 }) else { return (nil, subject, 0, view) }
         if let current, let kept = scored.first(where: { $0.0 == current }),
            kept.1 + Tuning.framingKeepMargin >= best.1 {
             best = kept
         }
         let clutter = maps.map { Self.clutter(best.0, subject: subject, maps: $0) } ?? 0
-        return (best.0, subject, clutter)
+        return (best.0, subject, clutter, view)
     }
 
     private func aesthetics(_ image: CGImage) async -> Double? {
@@ -286,18 +305,39 @@ final class Framer {
 
     // MARK: - Subject
 
-    private func findSubject(in image: CGImage) -> Subject? {
+    private struct Scan {
+        var subject: Subject?
+        var labels: [String]
+        var objects: Int
+    }
+
+    private func findSubject(in image: CGImage) -> Scan {
         let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
         let faces = VNDetectFaceRectanglesRequest()
         let objects = VNGenerateObjectnessBasedSaliencyImageRequest()
         try? handler.perform([faces, objects])
 
-        let faceRects = (faces.results ?? []).map { Self.topLeft($0.boundingBox) }
+        // Separate calls, so one model failing does not stop the others.
+        let classify = VNClassifyImageRequest()
+        try? handler.perform([classify])
+        let labels = (classify.results ?? [])
+            .filter { $0.confidence >= Tuning.labelConfidence }
+            .map { $0.identifier.lowercased() }
+        let instances = VNGenerateForegroundInstanceMaskRequest()
+        try? handler.perform([instances])
+        let count = instances.results?.first?.allInstances.count ?? 0
+
+        return Scan(subject: Self.pickSubject(faces: faces, objects: objects), labels: labels, objects: count)
+    }
+
+    private static func pickSubject(faces: VNDetectFaceRectanglesRequest,
+                                    objects: VNGenerateObjectnessBasedSaliencyImageRequest) -> Subject? {
+        let faceRects = (faces.results ?? []).map { topLeft($0.boundingBox) }
         if let first = faceRects.first {
             return Subject(rect: faceRects.dropFirst().reduce(first) { $0.union($1) }, isFace: true)
         }
         let boxes = (objects.results?.first?.salientObjects ?? [])
-            .map { Self.topLeft($0.boundingBox) }
+            .map { topLeft($0.boundingBox) }
             .filter { $0.width * $0.height > 0.005 && $0.width * $0.height < 0.7 }
         guard let largest = boxes.max(by: { $0.width * $0.height < $1.width * $1.height }) else { return nil }
         return Subject(rect: largest, isFace: false)

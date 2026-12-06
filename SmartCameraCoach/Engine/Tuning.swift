@@ -89,4 +89,12 @@ enum Tuning {
     static let tiltTolerance = 12.0
     static let autoFocusEvery: TimeInterval = 3          // refocus on the subject at most this often
     static let tapFocusHold: TimeInterval = 6            // after a tap, leave focus alone this long
+
+    // MARK: Shot check (what "Perfect" needs beyond lining up the frame)
+    static let perfectMaxClutter = 0.40                  // background busier than this blocks "Perfect"
+    static let perfectMaxObjects = 3                     // more separate things than this = cluttered shot
+    static let perfectMinFill = 0.08                     // an object smaller than this share of the view = too far
+    static let perfectMinAesthetics = 0.05               // Apple's score below this = weak shot
+    static let labelConfidence: Float = 0.30             // scene label confidence for auto scene detection
+    static let coffeeLabels = ["coffee", "cup", "mug", "beverage", "drink", "tea", "espresso", "cappuccino", "latte"]
 }

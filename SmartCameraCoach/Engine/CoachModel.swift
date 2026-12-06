@@ -21,6 +21,16 @@ final class CoachModel: ObservableObject {
     /// The background behind the subject is busy: suggest a lower angle or a step back with 2x.
     @Published private(set) var busyBackground = false
     @Published private(set) var allAligned = false
+    /// What still keeps the shot from being good, even when the frame is lined up.
+    @Published private(set) var problems: [ShotProblem] = []
+    /// Rough 0 to 100 rating of the current view.
+    @Published private(set) var shotScore: Int?
+    /// Scene found automatically ("coffee", "portrait") when the scene picker is on Auto.
+    @Published private(set) var detectedScene: String?
+
+    enum ShotProblem: String {
+        case busyBackground, tooManyThings, subjectSmall, weakShot
+    }
     @Published private(set) var histogram: [Double] = []
 
     let motion = MotionSensor()
@@ -106,6 +116,7 @@ final class CoachModel: ObservableObject {
         framingMisses = 0
         subject = result.subject
         busyBackground = result.backgroundClutter > 0.45
+        judge(result.view, subject: result.subject)
         focusOnSubject(result.subject)
 
         // Field of view at the zoom the frame was taken with.
@@ -115,6 +126,30 @@ final class CoachModel: ObservableObject {
         anchor = Anchor(crop: crop, rotationX: result.rotationX, rotationY: result.rotationY,
                         zoom: result.zoom, horizontalFOV: shortSide, verticalFOV: longClamped)
         updateFrameBox()
+    }
+
+    /// Rates the whole view with Apple's on-device models and lists what to fix.
+    private func judge(_ view: Framer.ViewQuality, subject: Framer.Subject?) {
+        var found: [ShotProblem] = []
+        if view.clutter > Tuning.perfectMaxClutter { found.append(.busyBackground) }
+        if view.objects > Tuning.perfectMaxObjects { found.append(.tooManyThings) }
+        if let subject, !subject.isFace, view.subjectFill < Tuning.perfectMinFill { found.append(.subjectSmall) }
+        if let a = view.aesthetics, a < Tuning.perfectMinAesthetics, found.isEmpty { found.append(.weakShot) }
+        if found != problems { problems = found }
+
+        var score = 0.5 + 0.5 * (view.aesthetics ?? 0)
+        score -= 0.25 * view.clutter
+        score -= 0.05 * Double(max(0, view.objects - Tuning.perfectMaxObjects))
+        let rounded = Int((min(1, max(0, score)) * 100).rounded())
+        if rounded != shotScore { shotScore = rounded }
+
+        var scene: String?
+        if subject?.isFace == true {
+            scene = "portrait"
+        } else if view.labels.contains(where: { label in Tuning.coffeeLabels.contains(where: { label.contains($0) }) }) {
+            scene = "coffee"
+        }
+        if scene != detectedScene { detectedScene = scene }
     }
 
     /// The user tapped to focus: leave focus alone for a while.
@@ -140,6 +175,8 @@ final class CoachModel: ObservableObject {
     private func clearFraming() {
         subject = nil
         busyBackground = false
+        problems = []
+        shotScore = nil
         tiltTarget = nil
         anchor = nil
         if frameBox != nil { frameBox = nil }
@@ -207,7 +244,7 @@ final class CoachModel: ObservableObject {
         tiltDelta = delta
         let tiltOK = delta.map { abs($0) <= Tuning.tiltTolerance } ?? true
 
-        let all = frameAligned && tiltOK
+        let all = frameAligned && tiltOK && problems.isEmpty
         if all && !allAligned {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         }
@@ -238,6 +275,8 @@ final class CoachModel: ObservableObject {
         let shake = min(1, max(0, (m.rotationRate - Tuning.shakeStartRate)
                                / (Tuning.shakeFullRate - Tuning.shakeStartRate)))
 
+        let picked = UserDefaults.standard.string(forKey: "scene") ?? "auto"
+        let sceneForEngine = picked == "auto" ? (detectedScene ?? "auto") : picked
         let snapshot = SceneSnapshot(
             sceneEV: smoothed,
             frame: stats,
@@ -252,7 +291,7 @@ final class CoachModel: ObservableObject {
             isoRange: state.isoRange,
             shutterRange: state.shutterRange,
             advanced: UserDefaults.standard.string(forKey: "tipDetail") == "advanced",
-            scene: UserDefaults.standard.string(forKey: "scene") ?? "auto"
+            scene: sceneForEngine
         )
 
         requestToken += 1
