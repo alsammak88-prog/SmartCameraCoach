@@ -11,7 +11,7 @@ settings:
     # Swift 5 language mode keeps the first builds free of strict-concurrency
     # errors around AVFoundation; move to Swift 6 once the app is stable.
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.14.0"
+    MARKETING_VERSION: "0.15.0"
     CURRENT_PROJECT_VERSION: "1"
 
 targets:
@@ -25,6 +25,9 @@ targets:
       properties:
         CFBundleDisplayName: Camera Coach
         NSCameraUsageDescription: Camera Coach uses the camera to show a live preview and suggest settings.
+        NSMicrophoneUsageDescription: Camera Coach listens for the word "shoot" to take a photo when voice shutter is on.
+        NSSpeechRecognitionUsageDescription: Camera Coach recognises the word "shoot" on the device to take a photo.
+        NSPhotoLibraryUsageDescription: Camera Coach lets you pick a photo you like to copy its framing.
         NSPhotoLibraryAddUsageDescription: Camera Coach saves the photos you take to your Photos library.
         UILaunchScreen: {}
         UIRequiresFullScreen: true

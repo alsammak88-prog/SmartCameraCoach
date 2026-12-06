@@ -169,7 +169,9 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
                         settings = AVCapturePhotoSettings()
                     }
                     // Quality processing can override a manual exposure, so use speed then.
-                    settings.photoQualityPrioritization = self.device?.exposureMode == .custom ? .speed : .balanced
+                    // Full quality lets the iPhone merge frames (Smart HDR, Deep Fusion, low-light fusion).
+                    // Quality processing can override a manual exposure, so use speed then.
+                    settings.photoQualityPrioritization = self.device?.exposureMode == .custom ? .speed : .quality
                 }
                 settings.maxPhotoDimensions = self.dimensions(forMegapixels: megapixels)
 
@@ -236,7 +238,7 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         save(processed: entry.processed, raw: entry.raw)
     }
 
-    /// Cuts the photo to the chosen shape (16:9 or 1:1). Returns the original data
+    /// Cuts the photo to the chosen shape (4:5, 16:9 or 1:1). Returns the original data
     /// when the shape is 4:3 or anything goes wrong, so a photo is never lost.
     private static func cropped(_ data: Data, aspect: String) -> Data {
         guard aspect != "4:3", let source = CGImageSourceCreateWithData(data as CFData, nil),

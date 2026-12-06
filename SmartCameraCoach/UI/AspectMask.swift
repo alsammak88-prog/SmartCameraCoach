@@ -6,6 +6,7 @@ enum PhotoAspect {
         switch id {
         case "16:9": return 9.0 / 16.0
         case "1:1": return 1
+        case "4:5": return 4.0 / 5.0
         default: return 3.0 / 4.0
         }
     }
@@ -31,6 +32,18 @@ struct AspectMask: View {
                 path.addRect(hole)
             }
             .fill(Color.black.opacity(0.72), style: FillStyle(eoFill: true))
+
+            // Stories (9:16): app buttons cover the top and bottom, keep text and faces out.
+            if aspect == "16:9" {
+                let band = hole.height * 0.13
+                ForEach([hole.minY + band, hole.maxY - band], id: \.self) { y in
+                    Path { p in
+                        p.move(to: CGPoint(x: hole.minX, y: y))
+                        p.addLine(to: CGPoint(x: hole.maxX, y: y))
+                    }
+                    .stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [5, 5]))
+                }
+            }
         }
         .allowsHitTesting(false)
     }

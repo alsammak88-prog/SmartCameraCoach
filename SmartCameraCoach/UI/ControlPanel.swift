@@ -268,7 +268,7 @@ struct ControlPanel: View {
             model.current = values.firstIndex(of: scene)
             model.note = tr("Tunes the tips for what you shoot", "يضبط النصايح حسب اللي تصوره")
         case .aspect:
-            let values = ["4:3", "16:9", "1:1"]
+            let values = ["4:3", "4:5", "16:9", "1:1"]
             model.options = values.map { v in Option(label: v) { aspect = v } }
             model.current = values.firstIndex(of: aspect)
             model.note = tr("Photo shape (RAW stays full)", "شكل الصورة (RAW يبقى كامل)")

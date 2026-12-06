@@ -9,6 +9,8 @@ struct CameraScreen: View {
     @StateObject private var camera = CameraManager()
     @StateObject private var coach = CoachModel()
     @StateObject private var review = ShotReview()
+    @StateObject private var voice = VoiceCoach()
+    @AppStorage("voiceShutter") private var voiceShutter = false
     @State private var showReview = false
     @State private var referenceItem: PhotosPickerItem?
     @State private var referenceImage: UIImage?
@@ -102,19 +104,40 @@ struct CameraScreen: View {
         .onAppear {
             coach.attach(camera)
             camera.start()
+            voice.onShutter = {
+                if camera.status == .running && countdown == nil { takePhoto() }
+            }
+            voice.startListening()
         }
         .onDisappear {
             camera.stop()
             coach.stop()
+            voice.stopListening()
+        }
+        .onChange(of: voiceShutter) { _, isOn in
+            if isOn { voice.startListening() } else { voice.stopListening() }
+        }
+        .onChange(of: coach.scanState) { _, state in
+            if state == .locked, let plan = coach.plan {
+                voice.say(plan.tip, english: true)
+            }
+        }
+        .onChange(of: coach.allAligned) { _, aligned in
+            if aligned { voice.say(tr("Lined up, take the photo", "مضبوطة، صوّر")) }
+        }
+        .onChange(of: coach.warnings) { _, warnings in
+            if let first = warnings.first { voice.say(Self.warningText(first)) }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
                 camera.start()
                 coach.resume()
+                voice.startListening()
             case .background:
                 camera.stop()
                 coach.stop()
+                voice.stopListening()
             default: break
             }
         }
