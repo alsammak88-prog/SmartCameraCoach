@@ -1,13 +1,15 @@
 import AVFoundation
 import Combine
 import CoreGraphics
+import Photos
+import UIKit
 
 /// Owns the capture session. All session work happens on `sessionQueue`;
 /// published state is updated on the main queue.
 ///
-/// Scope for the first build: permission, back camera, live session, lens zoom.
-/// Custom exposure, aperture and photo capture come next (spec sections 5 and 7).
-final class CameraManager: NSObject, ObservableObject {
+/// Scope so far: permission, back camera, live session, lens zoom, photo capture.
+/// Custom exposure and aperture come next (spec section 7).
+final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
 
     enum Status: Equatable {
         case idle
@@ -24,7 +26,13 @@ final class CameraManager: NSObject, ObservableObject {
     /// Zoom stops this device can reach; filled in after configuration.
     @Published private(set) var availableZoomStops: [CGFloat] = []
 
+    /// Bumped on every shutter press so the UI can flash the screen.
+    @Published private(set) var captureCount = 0
+    /// Short result message ("Saved to Photos"), cleared automatically.
+    @Published private(set) var toast: String?
+
     let session = AVCaptureSession()
+    private let photoOutput = AVCapturePhotoOutput()
 
     private let sessionQueue = DispatchQueue(label: "SmartCameraCoach.session")
     private var device: AVCaptureDevice?
@@ -55,6 +63,65 @@ final class CameraManager: NSObject, ObservableObject {
             guard let self, self.session.isRunning else { return }
             self.session.stopRunning()
             self.publish(status: .idle)
+        }
+    }
+
+    // MARK: - Photo capture
+
+    func capturePhoto() {
+        DispatchQueue.main.async {
+            self.captureCount += 1
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+        sessionQueue.async { [weak self] in
+            guard let self, self.isConfigured, self.session.isRunning else { return }
+            // The app is portrait-only, so photos are always rotated to portrait.
+            if let connection = self.photoOutput.connection(with: .video),
+               connection.isVideoRotationAngleSupported(90) {
+                connection.videoRotationAngle = 90
+            }
+            let settings = AVCapturePhotoSettings()
+            settings.photoQualityPrioritization = .balanced
+            self.photoOutput.capturePhoto(with: settings, delegate: self)
+        }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput,
+                     didFinishProcessingPhoto photo: AVCapturePhoto,
+                     error: Error?) {
+        if let error {
+            showToast("Could not take the photo: \(error.localizedDescription)")
+            return
+        }
+        guard let data = photo.fileDataRepresentation() else {
+            showToast("Could not take the photo.")
+            return
+        }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            guard let self else { return }
+            guard status == .authorized || status == .limited else {
+                self.showToast("Allow Photos access in Settings to save pictures.")
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                let request = PHAssetCreationRequest.forAsset()
+                request.addResource(with: .photo, data: data, options: nil)
+            }, completionHandler: { success, error in
+                if success {
+                    self.showToast("Saved to Photos")
+                } else {
+                    self.showToast("Could not save: \(error?.localizedDescription ?? "unknown error")")
+                }
+            })
+        }
+    }
+
+    private func showToast(_ message: String) {
+        DispatchQueue.main.async {
+            self.toast = message
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                if self.toast == message { self.toast = nil }
+            }
         }
     }
 
@@ -114,6 +181,12 @@ final class CameraManager: NSObject, ObservableObject {
         session.addInput(input)
         self.device = device
 
+        guard session.canAddOutput(photoOutput) else {
+            throw CameraError.cannotAddOutput
+        }
+        session.addOutput(photoOutput)
+        photoOutput.maxPhotoQualityPrioritization = .quality
+
         // Start at 1x (the main camera), not the virtual device's widest lens.
         let oneX = Self.deviceZoomFactor(forDisplay: 1, on: device)
         try device.lockForConfiguration()
@@ -164,11 +237,13 @@ final class CameraManager: NSObject, ObservableObject {
 enum CameraError: LocalizedError {
     case noCamera
     case cannotAddInput
+    case cannotAddOutput
 
     var errorDescription: String? {
         switch self {
         case .noCamera: return "No back camera was found."
         case .cannotAddInput: return "The camera could not be added to the capture session."
+        case .cannotAddOutput: return "The photo output could not be added to the capture session."
         }
     }
 }
