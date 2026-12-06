@@ -45,7 +45,7 @@ struct CameraScreen: View {
 
                 Spacer(minLength: 6)
                 if showGuide && !panelOpen {
-                    GuidePills(coach: coach)
+                    guideLine
                         .frame(height: 40)
                 }
                 Spacer(minLength: 6)
@@ -92,6 +92,9 @@ struct CameraScreen: View {
             }
         }
         .onChange(of: camera.captureCount) { _, _ in
+            if coach.scanState == .locked {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { coach.endScan() }
+            }
             withAnimation(.easeIn(duration: 0.04)) { flashVisible = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                 withAnimation(.easeOut(duration: 0.2)) { flashVisible = false }
@@ -99,6 +102,57 @@ struct CameraScreen: View {
         }
         .onChange(of: autoApply) { _, isOn in
             if isOn { coach.applyExposureNow() }
+        }
+    }
+
+    // MARK: - Guide
+
+    /// The one line under the picture: what to do next.
+    @ViewBuilder
+    private var guideLine: some View {
+        switch coach.scanState {
+        case .idle:
+            Text(coach.scanFailed
+                 ? tr("Nothing clear found. Try again closer.", "ما لقيت شي واضح. جرّب مرة ثانية وقرّب.")
+                 : tr("Tap ✨ to find your shot", "اضغط ✨ عشان يدوّر لك أحلى لقطة"))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.65))
+        case .searching:
+            HStack(spacing: 8) {
+                ProgressView().tint(.yellow)
+                Text(tr("Finding your shot…", "يدوّر على أحلى لقطة…"))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.yellow)
+            }
+        case .locked:
+            GuidePills(coach: coach)
+        }
+    }
+
+    /// Top-left of the picture while a frame is locked: what was found, and "Ready".
+    @ViewBuilder
+    private var subjectChip: some View {
+        if coach.scanState == .locked {
+            VStack {
+                HStack(spacing: 6) {
+                    Text(GuidePills.displayLabel(coach.subjectLabel))
+                        .foregroundStyle(.white)
+                    if coach.allAligned {
+                        Text(tr("Ready", "جاهز")).foregroundStyle(.yellow)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.black.opacity(0.5)))
+                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer()
+            }
+            .padding(10)
+            .allowsHitTesting(false)
+            .transition(.opacity)
         }
     }
 
@@ -130,7 +184,9 @@ struct CameraScreen: View {
                     .allowsHitTesting(false)
             }
 
-            if showHistogram {
+            if showGuide { subjectChip }
+
+            if showHistogram && coach.scanState != .locked {
                 VStack {
                     HStack {
                         HistogramView(bins: coach.histogram)
@@ -242,6 +298,14 @@ struct CameraScreen: View {
                 }
                 .foregroundStyle(.white)
             }
+            Button {
+                if panelOpen { closePanel() } else { openPanel(nil) }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(panelOpen ? Color.yellow : Color.white)
+            }
+            .accessibilityLabel(tr("Camera controls", "أدوات الكاميرا"))
         }
         .frame(height: 36)
         .shadow(color: .black.opacity(0.5), radius: 2)
@@ -321,16 +385,16 @@ struct CameraScreen: View {
                 .frame(maxWidth: .infinity)
 
             Button {
-                if panelOpen { closePanel() } else { openPanel(nil) }
+                if coach.scanState == .idle { coach.startScan() } else { coach.endScan() }
             } label: {
-                Image(systemName: "circle.grid.3x3.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
+                let idle = coach.scanState == .idle
+                Image(systemName: idle ? "sparkles" : "xmark")
+                    .font(.system(size: idle ? 22 : 18, weight: .semibold))
+                    .foregroundStyle(idle ? Color.black : Color.white)
                     .frame(width: 54, height: 54)
-                    .background(Circle().fill(Color.black.opacity(0.55)))
-                    .overlay(Circle().stroke(panelOpen ? Color.yellow : Color.white.opacity(0.4), lineWidth: 2))
+                    .background(Circle().fill(idle ? Color.yellow : Color.white.opacity(0.15)))
             }
-            .accessibilityLabel(tr("Camera controls", "أدوات الكاميرا"))
+            .accessibilityLabel(coach.scanState == .idle ? tr("Find my shot", "دوّر لي لقطة") : tr("Cancel", "إلغاء"))
             .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 12)

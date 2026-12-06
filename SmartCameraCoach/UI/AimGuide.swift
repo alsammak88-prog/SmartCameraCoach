@@ -89,9 +89,11 @@ struct GuidePills: View {
                              "plus.magnifyingglass", .yellow)
                     }
                 } else if coach.stepCloser {
-                    pill(tr("Step closer", "قرّب شوي"), "figure.walk", .yellow)
+                    pill(tr("Step closer to the ", "قرّب من ") + Self.displayLabel(coach.subjectLabel),
+                         "figure.walk", .yellow)
                 } else if !coach.frameAligned {
-                    pill(tr("Turn the phone to bring the + into the frame", "حرّك الجوال لين تدخل + في الإطار"),
+                    pill(tr("Aim at the ", "وجّه الجوال على ") + Self.displayLabel(coach.subjectLabel)
+                            + tr(": bring the + into the frame", ": خلّ + داخل الإطار"),
                          "scope", .yellow)
                 } else if let problem = coach.problems.first {
                     pill(text(for: problem), icon(for: problem), .orange)
@@ -100,6 +102,24 @@ struct GuidePills: View {
         }
         .animation(.easeOut(duration: 0.2), value: coach.allAligned)
         .animation(.easeOut(duration: 0.2), value: coach.problems)
+    }
+
+    /// The scan's label in the current language ("coffee" → "القهوة").
+    static func displayLabel(_ label: String?) -> String {
+        guard let label else { return tr("subject", "الهدف") }
+        guard UserDefaults.standard.string(forKey: "language") == "ar" else { return label }
+        let arabic: [String: String] = [
+            "person": "الشخص", "people": "الناس", "child": "الطفل", "baby": "الطفل",
+            "coffee": "القهوة", "cup": "الكوب", "mug": "الكوب", "beverage": "المشروب", "drink": "المشروب",
+            "tea": "الشاي", "food": "الأكل", "dessert": "الحلى", "cake": "الكيكة", "fruit": "الفواكه",
+            "plant": "النبتة", "flower": "الورد", "tree": "الشجرة", "sky": "السما", "sunset": "الغروب",
+            "car": "السيارة", "cat": "القطوة", "dog": "الكلب", "bird": "الطير", "book": "الكتاب",
+            "furniture": "الأثاث", "chair": "الكرسي", "table": "الطاولة", "sofa": "الكنبة",
+            "building": "المبنى", "toy": "اللعبة", "shoes": "الجوتي", "watch": "الساعة",
+        ]
+        if let exact = arabic[label] { return exact }
+        if let part = label.split(separator: " ").last.map(String.init), let match = arabic[part] { return match }
+        return label
     }
 
     private var scoreText: String {

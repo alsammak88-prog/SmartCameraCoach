@@ -95,6 +95,7 @@ enum Tuning {
     static let perfectMaxObjects = 3                     // more separate things than this = cluttered shot
     static let perfectMinFill = 0.08                     // an object smaller than this share of the view = too far
     static let perfectMinAesthetics = 0.05               // Apple's score below this = weak shot
-    static let labelConfidence: Float = 0.30             // scene label confidence for auto scene detection
+    static let labelConfidence: Float = 0.30
+    static let scanTimeout: TimeInterval = 5              // give up "Finding your shot" after this             // scene label confidence for auto scene detection
     static let coffeeLabels = ["coffee", "cup", "mug", "beverage", "drink", "tea", "espresso", "cappuccino", "latte"]
 }

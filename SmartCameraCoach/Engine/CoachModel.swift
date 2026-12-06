@@ -28,6 +28,15 @@ final class CoachModel: ObservableObject {
     /// Scene found automatically ("coffee", "portrait") when the scene picker is on Auto.
     @Published private(set) var detectedScene: String?
 
+    /// Scan flow: idle (no frame), searching ("Finding your shot"), locked (frame fixed on the scene).
+    enum ScanState { case idle, searching, locked }
+    @Published private(set) var scanState: ScanState = .idle
+    /// What the scan found, e.g. "coffee", "person". Nil when nothing useful was named.
+    @Published private(set) var subjectLabel: String?
+    @Published private(set) var scanFailed = false
+    private var scanToken = 0
+    private var autoZoomed = false
+
     enum ShotProblem: String {
         case busyBackground, tooManyThings, subjectSmall, weakShot
     }
@@ -105,19 +114,66 @@ final class CoachModel: ObservableObject {
         }
     }
 
+    // MARK: - Scan
+
+    /// The ✨ button: look at the scene once and lock a target frame on it.
+    func startScan() {
+        clearFraming()
+        subjectLabel = nil
+        scanFailed = false
+        autoZoomed = false
+        scanState = .searching
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        scanToken += 1
+        let token = scanToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + Tuning.scanTimeout) { [weak self] in
+            guard let self, token == self.scanToken, self.scanState == .searching else { return }
+            self.scanState = .idle
+            self.scanFailed = true
+        }
+    }
+
+    /// ✕, or after a photo: drop the frame and wait for the next scan.
+    func endScan() {
+        scanToken += 1
+        scanState = .idle
+        subjectLabel = nil
+        scanFailed = false
+        clearFraming()
+    }
+
+    private static let genericLabels: Set<String> = [
+        "structure", "wall", "indoor", "outdoor", "interior_room", "room", "material", "textile",
+        "wood_processed", "architecture", "floor", "ceiling", "housewares", "machine", "consumer_electronics",
+        "adult", "clothing", "screenshot", "document", "paper",
+    ]
+
+    private static func label(for subject: Framer.Subject?, labels: [String]) -> String? {
+        if subject?.isFace == true { return "person" }
+        return labels.first(where: { !genericLabels.contains($0) })?.replacingOccurrences(of: "_", with: " ")
+    }
+
     // MARK: - Framing guide
 
     private func handleFraming(_ result: Framer.Result) {
-        guard let crop = result.crop, let state = camera?.live else {
-            framingMisses += 1
-            if framingMisses >= Tuning.framingMissesToHide { clearFraming() }
-            return
+        // Problems and focus follow the live view in every state.
+        if result.crop != nil {
+            judge(result.view, subject: result.subject)
+            focusOnSubject(result.subject)
         }
+        switch scanState {
+        case .idle, .locked:
+            return          // the frame only changes when a scan asks for it
+        case .searching:
+            break
+        }
+        guard let crop = result.crop, let state = camera?.live else { return }
         framingMisses = 0
         subject = result.subject
         busyBackground = result.backgroundClutter > 0.45
-        judge(result.view, subject: result.subject)
-        focusOnSubject(result.subject)
+        subjectLabel = Self.label(for: result.subject, labels: result.view.labels)
+        scanState = .locked
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
 
         // Field of view at the zoom the frame was taken with.
         let longSide = state.fieldOfView * .pi / 180 * (state.displayZoom / max(result.zoom, 0.1))
@@ -209,7 +265,8 @@ final class CoachModel: ObservableObject {
         let filled = box.width >= Tuning.alignSize
         frameAligned = centred && filled
 
-        // When the target is smaller than the view, say which lens fills it.
+        // When the target is smaller than the view, switch to the lens that fills
+        // it once (like the Camera app's lens jump); otherwise ask to step closer.
         zoomHint = nil
         stepCloser = false
         if !filled && distance < 0.12 {
@@ -218,7 +275,12 @@ final class CoachModel: ObservableObject {
             if let stop = stops.filter({ $0 > state.displayZoom * 1.15 })
                 .min(by: { abs(log2($0 / wanted)) < abs(log2($1 / wanted)) }),
                abs(log2(stop / wanted)) < 0.45 {
-                zoomHint = stop
+                if !autoZoomed {
+                    autoZoomed = true
+                    setLens(stop)
+                } else {
+                    zoomHint = stop
+                }
             } else {
                 stepCloser = true
             }
