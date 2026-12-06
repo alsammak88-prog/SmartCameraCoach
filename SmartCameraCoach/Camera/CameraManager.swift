@@ -268,7 +268,7 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
             guard let destination = CGImageDestinationCreateWithData(output, type as CFString, 1, nil) else { continue }
             CGImageDestinationAddImage(destination, piece, properties as CFDictionary)
             if CGImageDestinationFinalize(destination) { return output as Data }
-            output.setLength(0)
+            output.length = 0
         }
         return data
     }
