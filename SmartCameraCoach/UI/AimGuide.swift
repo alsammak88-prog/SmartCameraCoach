@@ -94,11 +94,22 @@ struct GuidePills: View {
                     pill(tr("Turn the phone to bring the + into the frame", "حرّك الجوال لين تدخل + في الإطار"),
                          "scope", .yellow)
                 }
-                if let delta = coach.tiltDelta, abs(delta) > Tuning.tiltTolerance {
-                    let degrees = Int(abs(delta).rounded())
-                    pill(delta > 0 ? tr("Tilt down \(degrees)°", "ميّل للأسفل \(degrees)°")
-                                   : tr("Tilt up \(degrees)°", "ميّل للأعلى \(degrees)°"),
-                         delta > 0 ? "arrow.down" : "arrow.up", .yellow)
+                if let delta = coach.tiltDelta, let target = coach.tiltTarget, abs(delta) > Tuning.tiltTolerance {
+                    let angle = Int(abs(target).rounded())
+                    if delta < 0 {
+                        // Looking down too steeply: lower the phone and shoot from the side.
+                        pill(angle == 0
+                                ? tr("Lower the phone to eye level", "نزّل الجوال لمستوى العين")
+                                : tr("Too high: lower the phone, aim \(angle)° down", "عالي: نزّل الجوال وخلّ الميلان \(angle)°"),
+                             "arrow.down.to.line", .yellow)
+                    } else {
+                        pill(tr("Raise the phone, aim \(angle)° down", "ارفع الجوال وميّل للأسفل \(angle)°"),
+                             "arrow.up.to.line", .yellow)
+                    }
+                }
+                if coach.busyBackground {
+                    pill(tr("Busy background: step back and use 2x", "الخلفية مزدحمة: ارجع خطوة واستخدم 2x"),
+                         "square.on.square.dashed", .orange)
                 }
             }
         }

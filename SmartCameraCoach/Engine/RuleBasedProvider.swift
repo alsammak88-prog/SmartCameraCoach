@@ -48,6 +48,12 @@ struct RuleBasedProvider: SuggestionProvider {
             lens = nearestLens(4)
             lensReason = tr("The subject is far away, so 4x brings it closer.",
                             "الهدف بعيد، فعدسة 4x تقربه.")
+        } else if f.subjectRect != nil, subjectArea > 0.06, s.currentZoom < 1.8 {
+            // Close objects at 1x or 0.5x get stretched; 2x from a step back keeps their
+            // shape and shows less of the table behind them.
+            lens = nearestLens(2)
+            lensReason = tr("Step back and use 2x: the object keeps its shape and the background gets simpler.",
+                            "ارجع خطوة واستخدم 2x: الشي يحافظ على شكله والخلفية تصير أبسط.")
         }
         // Never suggest 0.5x for close faces (distortion).
         if lens < 1 && !faces.isEmpty { lens = nearestLens(1) }
@@ -239,8 +245,8 @@ struct RuleBasedProvider: SuggestionProvider {
                    "انعكاس ساطع يمسح جزء من الهدف."))
         }
         if f.backgroundEdgeDensity > Tuning.clutterEdge && subject != nil {
-            add(45, "clutter", tr("Move closer or change angle to simplify the background.",
-                                  "قرّب أو غيّر الزاوية لتبسيط الخلفية."),
+            add(45, "clutter", tr("Busy background: lower the phone so a plain wall is behind the subject.",
+                                  "الخلفية مزدحمة: نزّل الجوال لين يصير الجدار خلف الهدف."),
                 tr("A busy background pulls attention from the subject.", "الخلفية المزدحمة تشتت عن الهدف."))
         }
         let topTips = tips.sorted(by: { $0.impact > $1.impact }).prefix(Tuning.maxTips).map { $0.tip }

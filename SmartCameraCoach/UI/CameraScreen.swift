@@ -32,6 +32,7 @@ struct CameraScreen: View {
             CameraPreview(session: camera.session) { point, devicePoint in
                 if panelOpen { closePanel(); return }
                 camera.focus(at: devicePoint)
+                coach.userTappedFocus()
                 focusPoint = point
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                     if focusPoint == point { focusPoint = nil }

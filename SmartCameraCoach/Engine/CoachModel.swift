@@ -16,6 +16,10 @@ final class CoachModel: ObservableObject {
     @Published private(set) var stepCloser = false
     /// Current elevation minus the target elevation, in degrees (positive: tilt down).
     @Published private(set) var tiltDelta: Double?
+    /// The tilt being aimed for, in degrees (0 level, negative looking down).
+    @Published private(set) var tiltTarget: Double?
+    /// The background behind the subject is busy: suggest a lower angle or a step back with 2x.
+    @Published private(set) var busyBackground = false
     @Published private(set) var allAligned = false
     @Published private(set) var histogram: [Double] = []
 
@@ -34,8 +38,10 @@ final class CoachModel: ObservableObject {
     }
     private var anchor: Anchor?
     private var framingMisses = 0
-    private var subjectIsFace = false
-    private var hasSubject = false
+    private var subject: Framer.Subject?
+    private var lastAutoFocus = Date.distantPast
+    private var lastFocusPoint: CGPoint?
+    private var lastUserTap = Date.distantPast
 
     private var smoothedEV: Double?
     private var lastAccepted = Date.distantPast
@@ -98,8 +104,9 @@ final class CoachModel: ObservableObject {
             return
         }
         framingMisses = 0
-        hasSubject = result.subject != nil
-        subjectIsFace = result.subject?.isFace ?? false
+        subject = result.subject
+        busyBackground = result.backgroundClutter > 0.45
+        focusOnSubject(result.subject)
 
         // Field of view at the zoom the frame was taken with.
         let longSide = state.fieldOfView * .pi / 180 * (state.displayZoom / max(result.zoom, 0.1))
@@ -110,7 +117,30 @@ final class CoachModel: ObservableObject {
         updateFrameBox()
     }
 
+    /// The user tapped to focus: leave focus alone for a while.
+    func userTappedFocus() {
+        lastUserTap = Date()
+    }
+
+    /// Keeps focus and metering on the subject, like tapping on it, unless the
+    /// user tapped or set focus by hand.
+    private func focusOnSubject(_ subject: Framer.Subject?) {
+        guard let subject, let camera, camera.focusPosition == nil,
+              Date().timeIntervalSince(lastUserTap) > Tuning.tapFocusHold else { return }
+        let center = CGPoint(x: subject.rect.midX, y: subject.rect.midY)
+        let moved = lastFocusPoint.map { hypot($0.x - center.x, $0.y - center.y) > 0.08 } ?? true
+        guard moved || Date().timeIntervalSince(lastAutoFocus) > Tuning.autoFocusEvery * 3 else { return }
+        guard Date().timeIntervalSince(lastAutoFocus) > Tuning.autoFocusEvery || lastFocusPoint == nil else { return }
+        lastAutoFocus = Date()
+        lastFocusPoint = center
+        // Upright portrait image point to camera (landscape sensor) point.
+        camera.focus(at: CGPoint(x: center.y, y: 1 - center.x))
+    }
+
     private func clearFraming() {
+        subject = nil
+        busyBackground = false
+        tiltTarget = nil
         anchor = nil
         if frameBox != nil { frameBox = nil }
         frameAligned = false
@@ -157,15 +187,23 @@ final class CoachModel: ObservableObject {
             }
         }
 
-        // Tilt: people at eye level; objects on a table from 30 to 45 degrees above.
-        var delta: Double?
-        if hasSubject {
-            if subjectIsFace {
-                delta = m.elevationDegrees - Tuning.peopleTilt
-            } else if m.elevationDegrees > Tuning.levelShotLimit {
-                delta = m.elevationDegrees - Tuning.objectTilt
+        // Tilt by subject: people at eye level; tall things almost level so the
+        // wall, not the table, is behind them; ordinary objects from about 30
+        // degrees; flat things from well above (a straight-down flat lay is fine).
+        var target: Double?
+        if let subject {
+            if subject.isFace {
+                target = Tuning.peopleTilt
+            } else if subject.aspect > 1.3 {
+                target = Tuning.tallObjectTilt
+            } else if subject.aspect > 0.75 {
+                target = Tuning.objectTilt
+            } else if m.elevationDegrees > Tuning.flatLayElevation {
+                target = Tuning.flatObjectTilt
             }
         }
+        tiltTarget = target
+        let delta = target.map { m.elevationDegrees - $0 }
         tiltDelta = delta
         let tiltOK = delta.map { abs($0) <= Tuning.tiltTolerance } ?? true
 

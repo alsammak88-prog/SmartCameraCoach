@@ -79,8 +79,14 @@ enum Tuning {
     static let alignRelease: CGFloat = 0.08
     static let alignSize: CGFloat = 0.82                 // and the target frame fills this much of the view
     static let framingMissesToHide = 2
-    static let objectTilt = -35.0                        // degrees: looking down at food and objects
+    static let plainGradient = 0.008                     // mean edge strength of a plain wall
+    static let busyGradient = 0.03                       // mean edge strength of a cluttered table
     static let peopleTilt = 0.0                          // eye level
+    static let tallObjectTilt = -12.0                    // tall things (pour-over stand, bottle): almost level
+    static let objectTilt = -30.0                        // ordinary objects and food
+    static let flatObjectTilt = -50.0                    // flat things (plate, book): from well above
+    static let flatLayElevation = -70.0                  // pointing straight down is a deliberate flat lay
     static let tiltTolerance = 12.0
-    static let levelShotLimit = -15.0                    // object tilt advice only when shooting flatter than this
+    static let autoFocusEvery: TimeInterval = 3          // refocus on the subject at most this often
+    static let tapFocusHold: TimeInterval = 6            // after a tap, leave focus alone this long
 }
