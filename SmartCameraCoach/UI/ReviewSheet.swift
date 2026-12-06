@@ -59,7 +59,6 @@ struct ReviewSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    @ViewBuilder
     /// 👍/👎 so the app learns what this user likes.
     private var rateRow: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -87,6 +86,7 @@ struct ReviewSheet: View {
         .accessibilityLabel(liked ? "Like" : "Dislike")
     }
 
+    @ViewBuilder
     private var verdict: some View {
         if review.isWorking {
             HStack(spacing: 8) {
