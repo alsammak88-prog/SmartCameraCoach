@@ -7,7 +7,8 @@ struct LevelIndicator: View {
 
     var body: some View {
         let level = abs(motion.roll) <= Tuning.levelTolerance
-        let visible = abs(motion.elevation) < 60 && abs(motion.roll) < 30
+        // Only while the phone is tilted sideways; it disappears once straight.
+        let visible = abs(motion.elevation) < 60 && abs(motion.roll) < 30 && !level
         ZStack {
             // Fixed reference ticks on both sides.
             HStack {

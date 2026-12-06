@@ -17,25 +17,19 @@ struct AimGuide: View {
                 let color = coach.frameAligned ? Color.green : Color.yellow
 
                 ZStack {
-                    if !coach.frameAligned {
-                        Path { path in
-                            path.move(to: center)
-                            path.addLine(to: target)
-                        }
-                        .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [5, 7]))
-                    }
-
-                    RoundedRectangle(cornerRadius: min(28, rect.width * 0.12))
-                        .stroke(color, lineWidth: coach.frameAligned ? 5 : 4)
-                        .frame(width: max(rect.width - 8, 20), height: max(rect.height - 8, 30))
-                        .shadow(color: .black.opacity(0.4), radius: 3)
+                    RoundedRectangle(cornerRadius: min(18, rect.width * 0.08))
+                        .stroke(color, lineWidth: coach.frameAligned ? 3 : 2)
+                        .frame(width: max(rect.width - 6, 20), height: max(rect.height - 6, 30))
+                        .shadow(color: .black.opacity(0.35), radius: 2)
                         .position(target)
 
                     // Small dot marking the centre of the target.
-                    Circle()
-                        .fill(color)
-                        .frame(width: 8, height: 8)
-                        .position(target)
+                    if !coach.frameAligned {
+                        Circle()
+                            .fill(color)
+                            .frame(width: 7, height: 7)
+                            .position(target)
+                    }
 
                     crosshair(color: coach.frameAligned ? .green : .white)
                         .position(center)
@@ -44,14 +38,13 @@ struct AimGuide: View {
                 .animation(.easeOut(duration: 0.2), value: coach.frameAligned)
             }
         }
-        .ignoresSafeArea()
         .allowsHitTesting(false)
     }
 
     private func crosshair(color: Color) -> some View {
         ZStack {
-            Rectangle().frame(width: 26, height: 3)
-            Rectangle().frame(width: 3, height: 26)
+            Rectangle().frame(width: 18, height: 2)
+            Rectangle().frame(width: 2, height: 18)
         }
         .foregroundStyle(color)
         .shadow(color: .black.opacity(0.5), radius: 2)
@@ -70,23 +63,25 @@ struct AimGuide: View {
     }
 }
 
-/// Instructions under the frame: tilt, zoom, step closer, or "perfect".
+/// One instruction at a time, under the picture: the most important thing to do next.
 struct GuidePills: View {
     @ObservedObject var coach: CoachModel
     @AppStorage("language") private var language = "en"
 
     var body: some View {
-        VStack(spacing: 6) {
+        ZStack {
             if coach.allAligned {
                 pill(tr("Perfect, take the photo", "ممتاز، صوّر") + scoreText, "checkmark.circle.fill", .green)
             } else if coach.frameBox != nil {
-                if coach.frameAligned && !coach.problems.isEmpty {
-                    pill(tr("Framed well, but", "الإطار مضبوط، بس") + scoreText, "exclamationmark.circle.fill", .white)
-                }
-                ForEach(coach.problems, id: \.self) { problem in
-                    pill(text(for: problem), icon(for: problem), .orange)
-                }
-                if let stop = coach.zoomHint {
+                if let delta = coach.tiltDelta, abs(delta) > Tuning.tiltTolerance {
+                    if delta < 0 {
+                        pill(tr("Lower the phone and tilt it up a little", "نزّل الجوال وارفع زاويته شوي"),
+                             "arrow.down", .yellow)
+                    } else {
+                        pill(tr("Raise the phone and tilt it down a little", "ارفع الجوال وميّله لتحت شوي"),
+                             "arrow.up", .yellow)
+                    }
+                } else if let stop = coach.zoomHint {
                     Button {
                         coach.setLens(stop)
                     } label: {
@@ -94,24 +89,12 @@ struct GuidePills: View {
                              "plus.magnifyingglass", .yellow)
                     }
                 } else if coach.stepCloser {
-                    pill(tr("Step closer until the frame fills the screen", "قرّب لين يعبي الإطار الشاشة"),
-                         "figure.walk", .yellow)
+                    pill(tr("Step closer", "قرّب شوي"), "figure.walk", .yellow)
                 } else if !coach.frameAligned {
                     pill(tr("Turn the phone to bring the + into the frame", "حرّك الجوال لين تدخل + في الإطار"),
                          "scope", .yellow)
-                }
-                if let delta = coach.tiltDelta, let target = coach.tiltTarget, abs(delta) > Tuning.tiltTolerance {
-                    let angle = Int(abs(target).rounded())
-                    if delta < 0 {
-                        // Looking down too steeply: lower the phone and shoot from the side.
-                        pill(angle == 0
-                                ? tr("Lower the phone to eye level", "نزّل الجوال لمستوى العين")
-                                : tr("Too high: lower the phone, aim \(angle)° down", "عالي: نزّل الجوال وخلّ الميلان \(angle)°"),
-                             "arrow.down.to.line", .yellow)
-                    } else {
-                        pill(tr("Raise the phone, aim \(angle)° down", "ارفع الجوال وميّل للأسفل \(angle)°"),
-                             "arrow.up.to.line", .yellow)
-                    }
+                } else if let problem = coach.problems.first {
+                    pill(text(for: problem), icon(for: problem), .orange)
                 }
             }
         }
@@ -126,11 +109,9 @@ struct GuidePills: View {
     private func text(for problem: CoachModel.ShotProblem) -> String {
         switch problem {
         case .busyBackground:
-            return tr("Busy background: lower the phone so the wall is behind, or step back and use 2x",
-                      "الخلفية زحمة: نزّل الجوال لين يصير الجدار ورا، أو ارجع خطوة واستخدم 2x")
+            return tr("Busy background: lower the phone a bit", "الخلفية زحمة: نزّل الجوال شوي")
         case .tooManyThings:
-            return tr("Too many things in the shot: clear around the subject or move closer",
-                      "أغراض وايد بالصورة: شيل اللي حول الهدف أو قرّب")
+            return tr("Too many things: move closer", "أغراض وايد: قرّب أكثر")
         case .subjectSmall:
             return tr("The subject is small: move closer", "الهدف صغير: قرّب منه")
         case .weakShot:
@@ -150,6 +131,8 @@ struct GuidePills: View {
     private func pill(_ text: String, _ systemImage: String, _ color: Color) -> some View {
         Label(text, systemImage: systemImage)
             .font(.footnote.weight(.bold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
             .foregroundStyle(.black)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)

@@ -32,7 +32,6 @@ struct AspectMask: View {
             }
             .fill(Color.black.opacity(0.72), style: FillStyle(eoFill: true))
         }
-        .ignoresSafeArea()
         .allowsHitTesting(false)
     }
 }

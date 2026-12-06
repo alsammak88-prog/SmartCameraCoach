@@ -11,7 +11,7 @@ settings:
     # Swift 5 language mode keeps the first builds free of strict-concurrency
     # errors around AVFoundation; move to Swift 6 once the app is stable.
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.8.0"
+    MARKETING_VERSION: "0.9.0"
     CURRENT_PROJECT_VERSION: "1"
 
 targets:

@@ -31,75 +31,31 @@ struct CameraScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            CameraPreview(session: camera.session) { point, devicePoint in
-                if panelOpen { closePanel(); return }
-                camera.focus(at: devicePoint)
-                coach.userTappedFocus()
-                focusPoint = point
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                    if focusPoint == point { focusPoint = nil }
+            // Like the Camera app: controls on black above and below a 4:3 picture,
+            // so what you see is exactly the photo you get.
+            VStack(spacing: 0) {
+                VStack(spacing: 6) {
+                    statusRow
+                    CoachCard(coach: coach, camera: camera) { kind in openPanel(kind) }
                 }
-            }
-            .ignoresSafeArea()
+                .padding(.bottom, 8)
+                .zIndex(1)
 
-            if aspect != "4:3" { AspectMask(aspect: aspect) }
-            if showGrid { GridOverlay() }
-            LevelIndicator(motion: coach.motion)
-            if showGuide { AimGuide(coach: coach) }
+                viewfinder
 
-            if let focusPoint {
-                RoundedRectangle(cornerRadius: 4)
-                    .stroke(Color.yellow, lineWidth: 1.5)
-                    .frame(width: 76, height: 76)
-                    .position(focusPoint)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-            }
-
-            Color.black
-                .opacity(flashVisible ? 0.85 : 0)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-
-            if let countdown {
-                Text("\(countdown)")
-                    .font(.system(size: 120, weight: .thin, design: .rounded))
-                    .foregroundStyle(.white)
-                    .shadow(radius: 8)
-                    .allowsHitTesting(false)
-            }
-
-            VStack(spacing: 8) {
-                statusRow
-                CoachCard(coach: coach, camera: camera) { kind in openPanel(kind) }
-                if showHistogram {
-                    HStack {
-                        HistogramView(bins: coach.histogram)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 14)
+                Spacer(minLength: 6)
+                if showGuide && !panelOpen {
+                    GuidePills(coach: coach)
+                        .frame(height: 40)
                 }
-                if let toast = camera.toast {
-                    Text(toast)
-                        .font(.subheadline.weight(.semibold))
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(Color.black.opacity(0.6), in: Capsule())
-                        .padding(.horizontal, 12)
-                        .transition(.opacity)
-                }
-                Spacer()
-                statusMessage
-                if showGuide && !panelOpen { GuidePills(coach: coach) }
+                Spacer(minLength: 6)
                 if !panelOpen {
                     lensSelector
-                        .padding(.bottom, 6)
+                        .padding(.bottom, 4)
                 }
                 bottomBar
                     .padding(.bottom, 8)
             }
-            .animation(.easeInOut(duration: 0.2), value: camera.toast)
 
             if panelOpen {
                 VStack {
@@ -144,6 +100,81 @@ struct CameraScreen: View {
         .onChange(of: autoApply) { _, isOn in
             if isOn { coach.applyExposureNow() }
         }
+    }
+
+    // MARK: - Viewfinder
+
+    /// The live picture at the photo's own 3:4 shape, with the guides on top.
+    private var viewfinder: some View {
+        ZStack {
+            CameraPreview(session: camera.session) { point, devicePoint in
+                if panelOpen { closePanel(); return }
+                camera.focus(at: devicePoint)
+                coach.userTappedFocus()
+                focusPoint = point
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    if focusPoint == point { focusPoint = nil }
+                }
+            }
+
+            if aspect != "4:3" { AspectMask(aspect: aspect) }
+            if showGrid { GridOverlay() }
+            LevelIndicator(motion: coach.motion)
+            if showGuide { AimGuide(coach: coach) }
+
+            if let focusPoint {
+                RoundedRectangle(cornerRadius: 4)
+                    .stroke(Color.yellow, lineWidth: 1.5)
+                    .frame(width: 76, height: 76)
+                    .position(focusPoint)
+                    .allowsHitTesting(false)
+            }
+
+            if showHistogram {
+                VStack {
+                    HStack {
+                        HistogramView(bins: coach.histogram)
+                        Spacer()
+                    }
+                    Spacer()
+                }
+                .padding(10)
+                .allowsHitTesting(false)
+            }
+
+            statusMessage
+
+            if let toast = camera.toast {
+                VStack {
+                    Spacer()
+                    Text(toast)
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(Color.black.opacity(0.6), in: Capsule())
+                        .padding(12)
+                }
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
+
+            Color.black
+                .opacity(flashVisible ? 0.85 : 0)
+                .allowsHitTesting(false)
+
+            if let countdown {
+                Text("\(countdown)")
+                    .font(.system(size: 120, weight: .thin, design: .rounded))
+                    .foregroundStyle(.white)
+                    .shadow(radius: 8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .aspectRatio(3.0 / 4.0, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .clipped()
+        .animation(.easeInOut(duration: 0.2), value: camera.toast)
     }
 
     // MARK: - Panel

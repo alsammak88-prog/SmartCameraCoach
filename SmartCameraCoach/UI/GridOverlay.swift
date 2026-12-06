@@ -19,6 +19,5 @@ struct GridOverlay: View {
             .stroke(Color.white.opacity(0.35), lineWidth: 0.8)
         }
         .allowsHitTesting(false)
-        .ignoresSafeArea()
     }
 }
