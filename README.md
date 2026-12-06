@@ -3,8 +3,9 @@
 Personal iPhone 18 Pro Max camera app that suggests settings and angles for beginners.
 Spec: https://claude.ai/artifact/T64uPCTQgavCYme9v5L51x
 
-This first build only shows the live camera with a lens selector (0.5 / 1 / 2 / 4 / 8),
-to prove the build-and-install pipeline works.
+v0.3: live camera, lens selector, shutter, scene analysis, rule-based suggestions
+(lens, aperture, shutter, ISO, EV) with Apply and Auto, thirds grid, level line,
+RAW option, Arabic/English settings. Not yet: LiDAR depth, scene labels, direction arrows.
 
 ## Layout
 
@@ -13,9 +14,14 @@ project.yml                     XcodeGen project definition (the .xcodeproj is g
 .github/workflows/build.yml     builds an unsigned .ipa on GitHub's xcode-27 macOS runner
 SmartCameraCoach/
   App/SmartCameraCoachApp.swift
-  Camera/CameraManager.swift    capture session, permission, lens zoom
+  Camera/CameraManager.swift    session, permission, zoom, capture, manual exposure and aperture
   Camera/CameraPreview.swift    live preview layer
-  UI/CameraScreen.swift
+  Analysis/SceneAnalyzer.swift  frame grid, histogram, motion, faces, subject (Vision)
+  Analysis/MotionSensor.swift   CoreMotion roll, pitch, shake
+  Engine/Tuning.swift           every constant of the engine
+  Engine/RuleBasedProvider.swift  the photography rules (v1)
+  Engine/CoachModel.swift       glue, smoothing, auto-apply
+  UI/                           CameraScreen, SuggestionCard, GridOverlay, LevelIndicator, SettingsView
 ```
 
 ## Build (no Mac needed)

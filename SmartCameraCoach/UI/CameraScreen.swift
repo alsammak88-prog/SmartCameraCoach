@@ -1,12 +1,19 @@
 import SwiftUI
 import UIKit
 
-/// Camera screen: live preview, status message, lens selector, shutter.
-/// The suggestion card and overlays arrive in later steps (spec section 4).
+/// Camera screen: live preview, overlays, suggestion card, lens selector,
+/// Apply and Auto buttons, shutter (spec section 4).
 struct CameraScreen: View {
     @StateObject private var camera = CameraManager()
+    @StateObject private var coach = CoachModel()
     @Environment(\.scenePhase) private var scenePhase
+
+    @AppStorage("autoApply") private var autoApply = false
+    @AppStorage("showGrid") private var showGrid = true
+    @AppStorage("language") private var language = "en"
+
     @State private var flashVisible = false
+    @State private var showSettings = false
 
     var body: some View {
         ZStack {
@@ -15,29 +22,55 @@ struct CameraScreen: View {
             CameraPreview(session: camera.session)
                 .ignoresSafeArea()
 
+            if showGrid { GridOverlay() }
+            LevelIndicator(motion: coach.motion)
+
             Color.black
                 .opacity(flashVisible ? 0.85 : 0)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
-            VStack {
+            VStack(spacing: 8) {
+                SuggestionCard(coach: coach, camera: camera) { showSettings = true }
+                    .padding(.top, 8)
                 if let toast = camera.toast {
                     Text(toast)
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .padding(.top, 60)
                         .transition(.opacity)
                 }
                 Spacer()
                 statusMessage
                 lensSelector
-                    .padding(.bottom, 20)
-                shutterButton
-                    .padding(.bottom, 36)
+                    .padding(.bottom, 12)
+                bottomRow
+                    .padding(.bottom, 28)
             }
             .animation(.easeInOut(duration: 0.2), value: camera.toast)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(camera: camera)
+        }
+        .onAppear {
+            coach.attach(camera)
+            camera.start()
+        }
+        .onDisappear {
+            camera.stop()
+            coach.stop()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                camera.start()
+                coach.resume()
+            case .background:
+                camera.stop()
+                coach.stop()
+            default: break
+            }
         }
         .onChange(of: camera.captureCount) { _, _ in
             withAnimation(.easeIn(duration: 0.04)) { flashVisible = true }
@@ -45,16 +78,12 @@ struct CameraScreen: View {
                 withAnimation(.easeOut(duration: 0.2)) { flashVisible = false }
             }
         }
-        .onAppear { camera.start() }
-        .onDisappear { camera.stop() }
-        .onChange(of: scenePhase) { _, phase in
-            switch phase {
-            case .active: camera.start()
-            case .background: camera.stop()
-            default: break
-            }
+        .onChange(of: autoApply) { _, isOn in
+            if isOn { coach.applyExposureNow() }
         }
     }
+
+    // MARK: - Pieces
 
     @ViewBuilder
     private var statusMessage: some View {
@@ -84,6 +113,46 @@ struct CameraScreen: View {
         case .idle, .running:
             EmptyView()
         }
+    }
+
+    private var bottomRow: some View {
+        HStack {
+            sideButton(title: tr("Auto", "تلقائي"),
+                       systemImage: autoApply ? "wand.and.stars" : "wand.and.stars.inverse",
+                       highlighted: autoApply) {
+                autoApply.toggle()
+            }
+            .frame(maxWidth: .infinity)
+
+            shutterButton
+                .frame(maxWidth: .infinity)
+
+            sideButton(title: tr("Apply", "تطبيق"),
+                       systemImage: "checkmark.circle.fill",
+                       highlighted: false) {
+                coach.applyNow()
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private func sideButton(title: String, systemImage: String, highlighted: Bool,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 22, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+            }
+            .foregroundStyle(highlighted ? Color.black : Color.white)
+            .frame(width: 66, height: 56)
+            .background(RoundedRectangle(cornerRadius: 14)
+                .fill(highlighted ? Color.yellow : Color.black.opacity(0.45)))
+        }
+        .disabled(coach.suggestion == nil)
+        .opacity(coach.suggestion == nil ? 0.4 : 1)
     }
 
     private var shutterButton: some View {
