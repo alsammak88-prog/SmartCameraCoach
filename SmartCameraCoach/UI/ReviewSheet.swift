@@ -4,6 +4,9 @@ import SwiftUI
 /// and progress over time.
 struct ReviewSheet: View {
     @ObservedObject var review: ShotReview
+    @ObservedObject var style: StyleProfile
+    var rating: Bool?
+    var onRate: (Bool) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @AppStorage("language") private var language = "en"
 
@@ -15,6 +18,7 @@ struct ReviewSheet: View {
                         photo(latest, crop: review.critique?.crop ?? CropAdvice.none)
                     }
                     verdict
+                    rateRow
                     beforeAfter
                     progress
                 }
@@ -56,6 +60,33 @@ struct ReviewSheet: View {
     }
 
     @ViewBuilder
+    /// 👍/👎 so the app learns what this user likes.
+    private var rateRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(tr("Do you like this photo?")).foregroundStyle(.white.opacity(0.8))
+            HStack(spacing: 12) {
+                rateButton(liked: true, symbol: "hand.thumbsup.fill")
+                rateButton(liked: false, symbol: "hand.thumbsdown.fill")
+            }
+            Text(style.isActive
+                 ? tr("Your taste is guiding the suggestions (\(style.likes.count) liked photos).")
+                 : tr("Like \(max(StyleProfile.minLikes - style.likes.count, 0)) more photos and I will learn your taste."))
+                .font(.footnote).foregroundStyle(.white.opacity(0.55))
+        }
+    }
+
+    private func rateButton(liked: Bool, symbol: String) -> some View {
+        let chosen = rating == liked
+        return Button { onRate(liked) } label: {
+            Image(systemName: symbol)
+                .font(.title2)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(chosen ? Color.yellow : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(chosen ? .black : .white)
+        }
+        .accessibilityLabel(liked ? "Like" : "Dislike")
+    }
+
     private var verdict: some View {
         if review.isWorking {
             HStack(spacing: 8) {

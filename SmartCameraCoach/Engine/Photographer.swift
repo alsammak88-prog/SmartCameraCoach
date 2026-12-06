@@ -125,6 +125,9 @@ enum Photographer {
     (the angle or arrangement is wrong). Name the real problem in plain words and give one action. \
     Do not praise a weak frame to be nice.
 
+    If the measurements include the user's taste, lean toward it when choosing the lens, height, \
+    exposure and what to protect, but never at the cost of a clear mistake such as burnt highlights or a tilted horizon.
+
     The tip is one concrete action for this scene, never generic advice.
     """
 

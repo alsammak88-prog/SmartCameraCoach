@@ -3,8 +3,9 @@ import Foundation
 /// Turns the app's own measurements into short plain lines for the photographer,
 /// so the model does not have to guess what the camera already knows.
 enum SceneFacts {
-    static func describe(stats: FrameStats?, view: Framer.ViewQuality?, sceneEV: Double?) -> String {
+    static func describe(stats: FrameStats?, view: Framer.ViewQuality?, sceneEV: Double?, taste: String = "") -> String {
         var lines: [String] = []
+        if !taste.isEmpty { lines.append(taste) }
 
         if let ev = sceneEV {
             let light: String

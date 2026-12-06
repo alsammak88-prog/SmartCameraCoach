@@ -10,6 +10,10 @@ struct CameraScreen: View {
     @StateObject private var coach = CoachModel()
     @StateObject private var review = ShotReview()
     @StateObject private var voice = VoiceCoach()
+    @StateObject private var style = StyleProfile()
+    /// Measurements of the newest photo, saved with the user's 👍/👎.
+    @State private var pendingSample: StyleProfile.Sample?
+    @State private var rating: Bool?
     @AppStorage("voiceShutter") private var voiceShutter = false
     @State private var showReview = false
     @State private var referenceItem: PhotosPickerItem?
@@ -83,14 +87,32 @@ struct CameraScreen: View {
             SettingsView()
         }
         .sheet(isPresented: $showReview) {
-            ReviewSheet(review: review)
+            ReviewSheet(review: review, style: style, rating: rating) { liked in
+                guard var sample = pendingSample else { return }
+                if rating == nil {
+                    sample.liked = liked
+                    style.add(sample)
+                } else {
+                    style.rateLast(liked: liked)
+                }
+                rating = liked
+            }
         }
         .onChange(of: camera.lastCapture) { _, image in
             guard let image else { return }
             let facts = SceneFacts.describe(stats: coach.lastStats, view: coach.lastView,
-                                            sceneEV: coach.currentSceneEV)
+                                            sceneEV: coach.currentSceneEV, taste: style.summary())
             review.review(image, facts: facts)
+            rating = nil
+            if let m = StyleProfile.measure(image) {
+                pendingSample = StyleProfile.Sample(
+                    liked: true, brightness: m.brightness, contrast: m.contrast,
+                    warmth: m.warmth, saturation: m.saturation,
+                    lens: Double(camera.displayZoom), tilt: 0,
+                    fill: coach.lastView?.subjectFill ?? 0, clutter: coach.lastView?.clutter ?? 0)
+            }
         }
+        .onAppear { coach.tasteSummary = { [style] in style.summary() } }
         .onChange(of: referenceItem) { _, item in
             guard let item else { return }
             Task {

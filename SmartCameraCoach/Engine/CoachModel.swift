@@ -44,6 +44,8 @@ final class CoachModel: ObservableObject {
     private var lastFill: Double = 0
 
     /// Latest measurements, handed to the photographer and the critic.
+    /// Set by the screen: the learned taste, as one sentence (empty when unknown).
+    var tasteSummary: () -> String = { "" }
     private(set) var lastStats: FrameStats?
     private(set) var lastView: Framer.ViewQuality?
     var currentSceneEV: Double? { smoothedEV }
@@ -167,7 +169,8 @@ final class CoachModel: ObservableObject {
             guard let image else { self.awaitingPlan = false; return }
             let m = self.motion.sample()
             let zoom = Double(self.camera?.displayZoom ?? 1)
-            let facts = SceneFacts.describe(stats: self.lastStats, view: self.lastView, sceneEV: self.smoothedEV)
+            let facts = SceneFacts.describe(stats: self.lastStats, view: self.lastView, sceneEV: self.smoothedEV,
+                                            taste: self.tasteSummary())
             Task {
                 let result = await Photographer.plan(for: image, facts: facts, elevation: m.elevationDegrees, zoom: zoom)
                 await MainActor.run {
