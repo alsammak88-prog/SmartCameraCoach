@@ -65,8 +65,10 @@ struct CameraPreview: UIViewRepresentable {
         }
 
         /// Only mostly vertical drags count.
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else {
+                return super.gestureRecognizerShouldBegin(gestureRecognizer)
+            }
             let velocity = pan.velocity(in: self)
             return abs(velocity.y) > abs(velocity.x)
         }
