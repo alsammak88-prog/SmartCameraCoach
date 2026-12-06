@@ -60,14 +60,14 @@ final class SceneAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         stats.crushedFraction = Double(crushed) / count
         stats.whiteFraction = Double(white) / count
 
-        // Vision: faces every pass, attention saliency every third pass.
+        // Vision: faces and attention saliency on every pass.
         var faces: [CGRect] = []
         if let image = makeImage(from: grid) {
             let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
             let faceRequest = VNDetectFaceRectanglesRequest()
             var requests: [VNRequest] = [faceRequest]
             let saliencyRequest = VNGenerateAttentionBasedSaliencyImageRequest()
-            let runSaliency = tickCount % 3 == 1
+            let runSaliency = true
             if runSaliency { requests.append(saliencyRequest) }
             try? handler.perform(requests)
 

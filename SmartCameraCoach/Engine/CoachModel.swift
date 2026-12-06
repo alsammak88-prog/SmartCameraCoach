@@ -1,11 +1,19 @@
 import Combine
+import CoreGraphics
 import Foundation
+import UIKit
 
 /// Glue between the camera, the analyzer, the motion sensor and the engine.
 /// Everything here runs on the main queue.
 final class CoachModel: ObservableObject {
 
     @Published private(set) var suggestion: Suggestion?
+    /// Where the picture's centre should go (normalised image point), nil when there is no subject.
+    @Published private(set) var aim: CGPoint?
+    @Published private(set) var aimAligned = false
+    /// Current elevation minus the target elevation, in degrees (positive: tilt down).
+    @Published private(set) var tiltDelta: Double?
+    @Published private(set) var allAligned = false
 
     let motion = MotionSensor()
     private weak var camera: CameraManager?
@@ -15,6 +23,8 @@ final class CoachModel: ObservableObject {
     private var lastAccepted = Date.distantPast
     private var lastAcceptedSnapshot: SceneSnapshot?
     private var requestToken = 0
+    private var previousDesired: CGPoint?
+    private var aimMisses = 0
 
     func attach(_ camera: CameraManager) {
         self.camera = camera
@@ -24,36 +34,50 @@ final class CoachModel: ObservableObject {
         motion.start()
     }
 
-    func stop() {
-        motion.stop()
-    }
-
-    func resume() {
-        motion.start()
-    }
+    func stop() { motion.stop() }
+    func resume() { motion.start() }
 
     // MARK: - Actions
 
-    /// Applies the current suggestion once (Apply button).
+    /// Apply button: the whole suggestion, lens included.
     func applyNow() {
         guard let suggestion, let camera else { return }
         camera.apply(suggestion, includeLens: true)
     }
 
-    /// Called when Auto is switched on: apply right away, exposure only.
+    /// Auto switched on: apply the exposure right away.
     func applyExposureNow() {
         guard let suggestion, let camera else { return }
         camera.apply(suggestion, includeLens: false)
     }
 
     func resetToAuto() {
+        turnAutoOff()
         camera?.resetToAutoExposure()
+    }
+
+    // Manual changes from the chips. They switch Auto off so it does not undo them.
+    func setLens(_ zoom: Double) { camera?.setDisplayZoom(CGFloat(zoom)) }
+    func setAperture(_ value: Float) { turnAutoOff(); camera?.setManual(aperture: value) }
+    func setShutter(_ value: Double) { turnAutoOff(); camera?.setManual(shutter: value) }
+    func setISO(_ value: Float) { turnAutoOff(); camera?.setManual(iso: value) }
+    func setEV(_ value: Float) { turnAutoOff(); camera?.setEV(value) }
+
+    private func turnAutoOff() {
+        if UserDefaults.standard.bool(forKey: "autoApply") {
+            UserDefaults.standard.set(false, forKey: "autoApply")
+        }
     }
 
     // MARK: - Pipeline
 
     private func ingest(_ stats: FrameStats) {
         guard let camera, let state = camera.deviceState() else { return }
+        camera.refreshLive(state)
+
+        let m = motion.sample()
+        updateAim(stats, elevation: m.elevationDegrees)
+
         let aperture = Double(state.lensAperture)
         guard aperture > 0, state.exposureDuration > 0, state.iso > 0 else { return }
 
@@ -66,7 +90,6 @@ final class CoachModel: ObservableObject {
         let smoothed = smoothedEV.map { $0 * (1 - Tuning.evSmoothing) + measured * Tuning.evSmoothing } ?? measured
         smoothedEV = smoothed
 
-        let m = motion.sample()
         let shake = min(1, max(0, (m.rotationRate - Tuning.shakeStartRate)
                                / (Tuning.shakeFullRate - Tuning.shakeStartRate)))
 
@@ -96,6 +119,45 @@ final class CoachModel: ObservableObject {
         }
     }
 
+    private func updateAim(_ stats: FrameStats, elevation: Double) {
+        guard let result = Composer.compose(stats, previousDesired: previousDesired) else {
+            aimMisses += 1
+            if aimMisses >= Tuning.aimMissesToHide && aim != nil {
+                aim = nil
+                tiltDelta = nil
+                aimAligned = false
+                allAligned = false
+                previousDesired = nil
+            }
+            return
+        }
+        aimMisses = 0
+        previousDesired = result.desired
+
+        let raw = result.aim
+        let k = Tuning.aimSmoothing
+        let point = aim.map { CGPoint(x: $0.x + (raw.x - $0.x) * k, y: $0.y + (raw.y - $0.y) * k) } ?? raw
+        aim = point
+
+        let distance = hypot(point.x - 0.5, point.y - 0.5)
+        let positionOK = distance < (aimAligned ? Tuning.aimRelease : Tuning.aimTolerance)
+        if positionOK != aimAligned { aimAligned = positionOK }
+
+        var delta: Double?
+        if let target = result.tilt,
+           !(target == Tuning.objectTilt && elevation < Tuning.flatLayElevation) {
+            delta = elevation - target
+        }
+        tiltDelta = delta
+        let tiltOK = delta.map { abs($0) <= Tuning.tiltTolerance } ?? true
+
+        let all = positionOK && tiltOK
+        if all && !allAligned {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+        if all != allAligned { allAligned = all }
+    }
+
     /// Smooths the output: a suggestion is held for at least a second unless the scene changes a lot.
     private func consider(_ new: Suggestion, from snapshot: SceneSnapshot) {
         let now = Date()
@@ -115,8 +177,8 @@ final class CoachModel: ObservableObject {
         lastAccepted = now
         lastAcceptedSnapshot = snapshot
 
-        if UserDefaults.standard.bool(forKey: "autoApply"),
-           previous == nil || !new.sameExposure(as: previous!) {
+        if UserDefaults.standard.bool(forKey: "autoApply") {
+            if let previous, new.sameExposure(as: previous) { return }
             camera?.apply(new, includeLens: false)
         }
     }

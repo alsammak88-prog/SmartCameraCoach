@@ -24,6 +24,7 @@ struct CameraScreen: View {
 
             if showGrid { GridOverlay() }
             LevelIndicator(motion: coach.motion)
+            AimGuide(coach: coach)
 
             Color.black
                 .opacity(flashVisible ? 0.85 : 0)

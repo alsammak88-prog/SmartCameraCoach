@@ -1,10 +1,11 @@
+import CoreGraphics
 import Foundation
 
 /// Every tunable constant of the suggestion engine lives here (spec section 5).
 /// These are starting points; adjust them after real shooting.
 enum Tuning {
     // MARK: Analysis
-    static let analysisInterval: TimeInterval = 0.2      // about 5 analyses per second
+    static let analysisInterval: TimeInterval = 0.12     // about 8 analyses per second
     static let holdSeconds: TimeInterval = 1.0           // keep a suggestion at least this long
     static let sceneChangeEV = 1.0                       // EV jump that overrides the hold
     static let sceneChangeMotion = 0.35
@@ -66,4 +67,14 @@ enum Tuning {
     static let clutterEdge = 0.05                        // mean gradient (0 to 1) behind the subject
     static let glareFraction = 0.06
     static let maxTips = 2
+
+    // MARK: Angle guide (yellow target frame)
+    static let aimSmoothing: CGFloat = 0.5               // weight of the newest aim point
+    static let aimTolerance: CGFloat = 0.045             // aligned when the centre is this close
+    static let aimRelease: CGFloat = 0.07                // stays aligned until it drifts this far
+    static let aimMissesToHide = 4                       // frames without a subject before hiding
+    static let objectTilt = -35.0                        // degrees: looking down at food and objects
+    static let peopleTilt = 0.0                          // eye level
+    static let tiltTolerance = 10.0
+    static let flatLayElevation = -70.0                  // pointing straight down is a choice, leave it
 }

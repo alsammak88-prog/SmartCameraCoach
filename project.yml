@@ -11,7 +11,7 @@ settings:
     # Swift 5 language mode keeps the first builds free of strict-concurrency
     # errors around AVFoundation; move to Swift 6 once the app is stable.
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.0"
+    MARKETING_VERSION: "0.4.0"
     CURRENT_PROJECT_VERSION: "1"
 
 targets:
@@ -34,6 +34,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.SmartCameraCoach
+        SWIFT_OBJC_BRIDGING_HEADER: SmartCameraCoach/Support/SmartCameraCoach-Bridging-Header.h
         TARGETED_DEVICE_FAMILY: "1"
 
 schemes:

@@ -238,41 +238,10 @@ struct RuleBasedProvider: SuggestionProvider {
                 tr("A bright reflection is washing out part of the subject.",
                    "انعكاس ساطع يمسح جزء من الهدف."))
         }
-        if mainFace != nil {
-            if s.elevationDegrees < -25 {
-                add(60, "eye", tr("Bring the phone to eye level (crouch for kids).",
-                                  "ارفع الجوال لمستوى العين (انزل للأطفال)."),
-                    tr("Shooting people from above shrinks them.", "التصوير من فوق يصغّر الأشخاص."))
-            } else if s.elevationDegrees > 25 {
-                add(60, "eye", tr("Lower the phone to eye level.", "نزّل الجوال لمستوى العين."),
-                    tr("Shooting people from below is not flattering.", "التصوير من تحت ما يبين الشخص بشكل حلو."))
-            }
-            if let face = mainFace {
-                if face.minY < 0.03 {
-                    add(55, "headroom", tr("Tilt the phone up a little to leave room above the head.",
-                                           "ارفع الجوال شوي لتترك مساحة فوق الراس."),
-                        tr("Heads touching the edge look cramped.", "الراس الملاصق للحافة يبان ضيق."))
-                } else if face.minY > 0.25 {
-                    add(50, "headroom", tr("Tilt the phone down a little: too much space above the head.",
-                                           "نزّل الجوال شوي: فيه مساحة كثيرة فوق الراس."),
-                        tr("5 to 10% of space above the head looks best.", "مساحة 5 إلى 10% فوق الراس أحلى."))
-                }
-            }
-        } else if f.subjectRect != nil && subjectArea > 0.12 && s.elevationDegrees > -10 && s.sceneEV < Tuning.daylightEV {
-            add(35, "tilt", tr("For food and objects, tilt the phone down 30 to 45 degrees.",
-                               "للأكل والأشياء، ميّل الجوال للأسفل 30 إلى 45 درجة."),
-                tr("A slight angle from above shows the top and the front.",
-                   "زاوية خفيفة من فوق تظهر الأعلى والواجهة."))
-        }
         if f.backgroundEdgeDensity > Tuning.clutterEdge && subject != nil {
             add(45, "clutter", tr("Move closer or change angle to simplify the background.",
                                   "قرّب أو غيّر الزاوية لتبسيط الخلفية."),
                 tr("A busy background pulls attention from the subject.", "الخلفية المزدحمة تشتت عن الهدف."))
-        }
-        if let rect = subject, abs(Double(rect.midX) - 0.5) < 0.06 && subjectArea < 0.4 {
-            add(30, "thirds", tr("Move the subject toward one of the third lines.",
-                                 "حرّك الهدف باتجاه أحد خطوط الأثلاث."),
-                tr("Off-centre subjects feel more balanced.", "الهدف خارج المنتصف يعطي توازن أكبر."))
         }
         let topTips = tips.sorted(by: { $0.impact > $1.impact }).prefix(Tuning.maxTips).map { $0.tip }
 
