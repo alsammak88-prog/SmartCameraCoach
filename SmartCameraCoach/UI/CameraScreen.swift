@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -7,6 +8,10 @@ import UIKit
 struct CameraScreen: View {
     @StateObject private var camera = CameraManager()
     @StateObject private var coach = CoachModel()
+    @StateObject private var review = ShotReview()
+    @State private var showReview = false
+    @State private var referenceItem: PhotosPickerItem?
+    @State private var referenceImage: UIImage?
     @Environment(\.scenePhase) private var scenePhase
 
     @AppStorage("autoApply") private var autoApply = false
@@ -74,6 +79,25 @@ struct CameraScreen: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: panelOpen)
         .sheet(isPresented: $showSettings) {
             SettingsView()
+        }
+        .sheet(isPresented: $showReview) {
+            ReviewSheet(review: review)
+        }
+        .onChange(of: camera.lastCapture) { _, image in
+            guard let image else { return }
+            let facts = SceneFacts.describe(stats: coach.lastStats, view: coach.lastView,
+                                            sceneEV: coach.currentSceneEV)
+            review.review(image, facts: facts)
+        }
+        .onChange(of: referenceItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data) {
+                    referenceImage = image
+                }
+                referenceItem = nil
+            }
         }
         .onAppear {
             coach.attach(camera)
@@ -192,6 +216,15 @@ struct CameraScreen: View {
                 showFocusBox(at: point)
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             })
+
+            if let referenceImage {
+                // The photo you want to copy, faint over the live view: line them up.
+                Image(uiImage: referenceImage)
+                    .resizable()
+                    .scaledToFill()
+                    .opacity(0.32)
+                    .allowsHitTesting(false)
+            }
 
             if aspect != "4:3" { AspectMask(aspect: aspect) }
             if showGrid { GridOverlay() }
@@ -384,6 +417,21 @@ struct CameraScreen: View {
                     .foregroundStyle(.yellow)
                 }
             }
+            if referenceImage != nil {
+                Button { referenceImage = nil } label: {
+                    Image(systemName: "photo.badge.checkmark")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.yellow)
+                }
+                .accessibilityLabel(tr("Remove reference photo", "شيل الصورة المرجعية"))
+            } else {
+                PhotosPicker(selection: $referenceItem, matching: .images) {
+                    Image(systemName: "photo.on.rectangle")
+                        .font(.system(size: 17))
+                        .foregroundStyle(.white)
+                }
+                .accessibilityLabel(tr("Copy a photo you like", "قلّد صورة تعجبك"))
+            }
             Button { openPanel(.format) } label: {
                 let label = camera.formatOptions.first(where: { $0.id == format })?.label ?? "HEIF 12"
                 let parts = label.split(separator: " ")
@@ -474,13 +522,38 @@ struct CameraScreen: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.6), lineWidth: 1.5))
             }
+            .overlay(alignment: .topTrailing) {
+                if review.latest != nil {
+                    Button { showReview = true } label: {
+                        Group {
+                            if review.isWorking {
+                                ProgressView().tint(.black).scaleEffect(0.6)
+                            } else if let score = review.score {
+                                Text("\(score)").font(.system(size: 13, weight: .heavy, design: .rounded))
+                            } else {
+                                Image(systemName: "sparkles").font(.system(size: 11, weight: .bold))
+                            }
+                        }
+                        .foregroundStyle(.black)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.yellow))
+                    }
+                    .offset(x: 10, y: -10)
+                    .accessibilityLabel(tr("Photo review", "تقييم الصورة"))
+                }
+            }
             .frame(maxWidth: .infinity)
 
             shutterButton
                 .frame(maxWidth: .infinity)
 
             Button {
-                if coach.scanState == .idle { coach.startScan() } else { coach.endScan() }
+                if coach.scanState == .idle {
+                    review.beginSession()
+                    coach.startScan()
+                } else {
+                    coach.endScan()
+                }
             } label: {
                 let idle = coach.scanState == .idle
                 Image(systemName: idle ? "sparkles" : "xmark")

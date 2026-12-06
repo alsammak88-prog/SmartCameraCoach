@@ -68,6 +68,8 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
     @Published private(set) var live: DeviceState?
     @Published private(set) var formatOptions: [PhotoFormat] = []
     @Published private(set) var lastPhoto: UIImage?
+    /// A larger copy of the last photo, for the critic and before/after.
+    @Published private(set) var lastCapture: UIImage?
     /// 0 means automatic white balance, otherwise the locked temperature in kelvin.
     @Published private(set) var whiteBalance = 0
     /// nil means autofocus, otherwise the locked lens position (0 near, 1 far).
@@ -225,8 +227,11 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         let entry = pending.removeValue(forKey: resolvedSettings.uniqueID)
         pendingLock.unlock()
         guard let entry, let any = entry.processed ?? entry.raw else { return }
-        if let thumbnail = Self.thumbnail(from: any) {
-            DispatchQueue.main.async { self.lastPhoto = thumbnail }
+        let thumbnail = Self.thumbnail(from: any)
+        let large = Self.thumbnail(from: any, maxPixel: 1024)
+        DispatchQueue.main.async {
+            if let thumbnail { self.lastPhoto = thumbnail }
+            if let large { self.lastCapture = large }
         }
         save(processed: entry.processed, raw: entry.raw)
     }
@@ -323,12 +328,12 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         }
     }
 
-    private static func thumbnail(from data: Data) -> UIImage? {
+    private static func thumbnail(from data: Data, maxPixel: Int = 240) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 240,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return UIImage(cgImage: image)
