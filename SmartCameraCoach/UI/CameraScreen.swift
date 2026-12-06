@@ -46,7 +46,7 @@ struct CameraScreen: View {
                 Spacer(minLength: 6)
                 if showGuide && !panelOpen {
                     guideLine
-                        .frame(height: 40)
+                        .frame(height: 60)
                 }
                 Spacer(minLength: 6)
                 if !panelOpen {
@@ -124,20 +124,59 @@ struct CameraScreen: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.yellow)
             }
+        case .coaching:
+            if let plan = coach.plan, coach.stepIndex < plan.steps.count {
+                VStack(spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text("\(coach.stepIndex + 1)/\(plan.steps.count)")
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.black.opacity(0.6))
+                        Text(plan.steps[coach.stepIndex].text)
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(.black)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        if coach.stepNeedsConfirm {
+                            Button(tr("Done", "تم")) { coach.confirmStep() }
+                                .font(.footnote.weight(.heavy))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .foregroundStyle(.yellow)
+                                .background(Capsule().fill(Color.black))
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.yellow))
+                    tipLine(plan.tip)
+                }
+            }
         case .locked:
-            GuidePills(coach: coach)
+            VStack(spacing: 4) {
+                GuidePills(coach: coach)
+                if let plan = coach.plan { tipLine(plan.tip) }
+            }
         }
+    }
+
+    private func tipLine(_ tip: String) -> some View {
+        Text(tip)
+            .font(.caption)
+            .foregroundStyle(.white.opacity(0.7))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .padding(.horizontal, 16)
     }
 
     /// Top-left of the picture while a frame is locked: what was found, and "Ready".
     @ViewBuilder
     private var subjectChip: some View {
-        if coach.scanState == .locked {
+        if coach.scanState == .locked || coach.scanState == .coaching {
             VStack {
                 HStack(spacing: 6) {
                     Text(GuidePills.displayLabel(coach.subjectLabel))
                         .foregroundStyle(.white)
-                    if coach.allAligned {
+                    if coach.scanState == .locked && coach.allAligned {
                         Text(tr("Ready", "جاهز")).foregroundStyle(.yellow)
                     }
                     Spacer(minLength: 0)

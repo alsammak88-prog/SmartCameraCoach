@@ -106,7 +106,8 @@ struct GuidePills: View {
 
     /// The scan's label in the current language ("coffee" → "القهوة").
     static func displayLabel(_ label: String?) -> String {
-        guard let label else { return tr("subject", "الهدف") }
+        guard var label else { return tr("subject", "الهدف") }
+        if label.lowercased().hasPrefix("the ") { label = String(label.dropFirst(4)) }
         guard UserDefaults.standard.string(forKey: "language") == "ar" else { return label }
         let arabic: [String: String] = [
             "person": "الشخص", "people": "الناس", "child": "الطفل", "baby": "الطفل",

@@ -81,8 +81,26 @@ final class Framer {
         }
     }
 
+    private var snapshotRequest: ((CGImage?) -> Void)?
+
+    /// Asks for the next camera frame as an upright picture, about 768 pixels wide.
+    func snapshot(_ completion: @escaping (CGImage?) -> Void) {
+        lock.withLock { snapshotRequest = completion }
+    }
+
     /// Called on the analysis queue with a camera frame.
     func submit(_ buffer: CVPixelBuffer) {
+        if let request = lock.withLock({ () -> ((CGImage?) -> Void)? in
+            let r = snapshotRequest
+            snapshotRequest = nil
+            return r
+        }) {
+            let upright = CIImage(cvPixelBuffer: buffer).oriented(.right)
+            let scale = 768 / max(upright.extent.width, 1)
+            let small = upright.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            let image = context.createCGImage(small, from: small.extent)
+            DispatchQueue.main.async { request(image) }
+        }
         let start: Bool = lock.withLock {
             if busy { return false }
             busy = true

@@ -29,13 +29,23 @@ final class CoachModel: ObservableObject {
     @Published private(set) var detectedScene: String?
 
     /// Scan flow: idle (no frame), searching ("Finding your shot"), locked (frame fixed on the scene).
-    enum ScanState { case idle, searching, locked }
+    enum ScanState { case idle, searching, coaching, locked }
     @Published private(set) var scanState: ScanState = .idle
     /// What the scan found, e.g. "coffee", "person". Nil when nothing useful was named.
     @Published private(set) var subjectLabel: String?
     @Published private(set) var scanFailed = false
     private var scanToken = 0
     private var autoZoomed = false
+
+    /// The on-device photographer's plan, and the step being worked on.
+    @Published private(set) var plan: ShotPlan?
+    @Published private(set) var stepIndex = 0
+    /// True while the current step can't be measured, so the user taps "Done".
+    @Published private(set) var stepNeedsConfirm = false
+    private var awaitingPlan = false
+    private var planTilt: Double?
+    private var stepGoodSince: Date?
+    private var lastFill: Double = 0
 
     enum ShotProblem: String {
         case busyBackground, tooManyThings, subjectSmall, weakShot
@@ -122,15 +132,147 @@ final class CoachModel: ObservableObject {
         subjectLabel = nil
         scanFailed = false
         autoZoomed = false
+        plan = nil
+        planTilt = nil
+        stepIndex = 0
+        stepNeedsConfirm = false
         scanState = .searching
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         scanToken += 1
         let token = scanToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + Tuning.scanTimeout) { [weak self] in
+        awaitingPlan = Photographer.isAvailable
+        if awaitingPlan { askPhotographer(token: token) }
+        let timeout = awaitingPlan ? Tuning.photographerTimeout : Tuning.scanTimeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
             guard let self, token == self.scanToken, self.scanState == .searching else { return }
+            if self.awaitingPlan {
+                // The model is slow or failed: carry on with the rules.
+                self.awaitingPlan = false
+                return
+            }
             self.scanState = .idle
             self.scanFailed = true
         }
+    }
+
+    /// Sends one camera frame to the on-device photographer.
+    private func askPhotographer(token: Int) {
+        framer.snapshot { [weak self] image in
+            guard let self, token == self.scanToken else { return }
+            guard let image else { self.awaitingPlan = false; return }
+            let m = self.motion.sample()
+            let zoom = Double(self.camera?.displayZoom ?? 1)
+            let arabic = UserDefaults.standard.string(forKey: "language") == "ar"
+            Task {
+                let result = await Photographer.plan(for: image, elevation: m.elevationDegrees, zoom: zoom, arabic: arabic)
+                await MainActor.run {
+                    guard token == self.scanToken, self.scanState == .searching else { return }
+                    self.awaitingPlan = false
+                    if let result { self.begin(result) }
+                }
+            }
+        }
+    }
+
+    private func begin(_ plan: ShotPlan) {
+        self.plan = plan
+        subjectLabel = plan.subject
+        planTilt = Self.tilt(for: plan.height)
+        switch plan.kind {
+        case .person, .group: detectedScene = "portrait"
+        case .child: detectedScene = "kids"
+        case .foodOrDrink: detectedScene = "coffee"
+        default: break
+        }
+        // The lens is the photographer's first move, and the app can do it alone.
+        if let stop = lensStop(for: plan.lens) {
+            autoZoomed = true
+            setLens(stop)
+        }
+        stepIndex = 0
+        stepGoodSince = nil
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        if plan.steps.isEmpty {
+            scanState = .searching      // straight to locking the frame
+        } else {
+            scanState = .coaching
+            stepNeedsConfirm = !Self.measurable(plan.steps[0].action)
+        }
+    }
+
+    /// "Done" on a step the app can't check by itself.
+    func confirmStep() {
+        advanceStep()
+    }
+
+    private func advanceStep() {
+        guard let plan, scanState == .coaching else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        stepIndex += 1
+        stepGoodSince = nil
+        if stepIndex >= plan.steps.count {
+            scanState = .searching      // all steps done: lock the frame on the new view
+        } else {
+            stepNeedsConfirm = !Self.measurable(plan.steps[stepIndex].action)
+        }
+    }
+
+    /// Checks the current step with the sensors, about 8 times a second.
+    private func checkStep() {
+        guard scanState == .coaching, let plan, stepIndex < plan.steps.count else { return }
+        let action = plan.steps[stepIndex].action
+        let m = motion.sample()
+        let good: Bool
+        switch action {
+        case .lowerPhone, .raisePhone, .tiltUp, .tiltDown:
+            let target = planTilt ?? 0
+            good = abs(m.elevationDegrees - target) <= Tuning.tiltTolerance
+        case .stepCloser:
+            good = lastFill >= Tuning.closeEnoughFill
+        case .stepBack:
+            good = lastFill <= Tuning.farEnoughFill
+        case .holdSteady:
+            good = m.stillSeconds >= 1
+        default:
+            return              // the user taps Done
+        }
+        if good {
+            if stepGoodSince == nil { stepGoodSince = Date() }
+            if let since = stepGoodSince, Date().timeIntervalSince(since) >= Tuning.stepHold { advanceStep() }
+        } else {
+            stepGoodSince = nil
+        }
+    }
+
+    private static func measurable(_ action: ShotAction) -> Bool {
+        switch action {
+        case .lowerPhone, .raisePhone, .tiltUp, .tiltDown, .stepCloser, .stepBack, .holdSteady: return true
+        default: return false
+        }
+    }
+
+    private static func tilt(for height: ShotHeight) -> Double {
+        switch height {
+        case .eyeLevel: return 0
+        case .chestLevel: return -8
+        case .tableLevel: return -10
+        case .fromAbove: return -45
+        case .straightDown: return -85
+        }
+    }
+
+    private func lensStop(for lens: ShotLens) -> Double? {
+        let wanted: Double
+        switch lens {
+        case .ultraWide: wanted = 0.5
+        case .main: wanted = 1
+        case .twoX: wanted = 2
+        case .fourX: wanted = 4
+        }
+        let stops = (camera?.availableZoomStops ?? []).map { Double($0) }
+        guard let stop = stops.min(by: { abs(log2($0 / wanted)) < abs(log2($1 / wanted)) }) else { return nil }
+        let current = Double(camera?.displayZoom ?? 1)
+        return abs(stop - current) < 0.05 ? nil : stop
     }
 
     /// ✕, or after a photo: drop the frame and wait for the next scan.
@@ -139,6 +281,11 @@ final class CoachModel: ObservableObject {
         scanState = .idle
         subjectLabel = nil
         scanFailed = false
+        awaitingPlan = false
+        plan = nil
+        planTilt = nil
+        stepIndex = 0
+        stepNeedsConfirm = false
         clearFraming()
     }
 
@@ -162,16 +309,18 @@ final class CoachModel: ObservableObject {
             focusOnSubject(result.subject)
         }
         switch scanState {
-        case .idle, .locked:
+        case .idle, .locked, .coaching:
             return          // the frame only changes when a scan asks for it
         case .searching:
-            break
+            if awaitingPlan { return }      // wait for the photographer first
         }
         guard let crop = result.crop, let state = camera?.live else { return }
         framingMisses = 0
         subject = result.subject
         busyBackground = result.backgroundClutter > 0.45
-        subjectLabel = Self.label(for: result.subject, labels: result.view.labels)
+        if plan == nil {
+            subjectLabel = Self.label(for: result.subject, labels: result.view.labels)
+        }
         scanState = .locked
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
 
@@ -186,6 +335,7 @@ final class CoachModel: ObservableObject {
 
     /// Rates the whole view with Apple's on-device models and lists what to fix.
     private func judge(_ view: Framer.ViewQuality, subject: Framer.Subject?) {
+        lastFill = view.subjectFill
         var found: [ShotProblem] = []
         if view.clutter > Tuning.perfectMaxClutter { found.append(.busyBackground) }
         if view.objects > Tuning.perfectMaxObjects { found.append(.tooManyThings) }
@@ -301,6 +451,7 @@ final class CoachModel: ObservableObject {
                 target = Tuning.flatObjectTilt
             }
         }
+        if let planTilt { target = planTilt }
         tiltTarget = target
         let delta = target.map { m.elevationDegrees - $0 }
         tiltDelta = delta
@@ -320,6 +471,7 @@ final class CoachModel: ObservableObject {
         camera.refreshLive(state)
         if UserDefaults.standard.bool(forKey: "showHistogram") { histogram = stats.histogram }
         updateFrameBox()
+        checkStep()
 
         let m = motion.sample()
         let aperture = Double(state.lensAperture)
