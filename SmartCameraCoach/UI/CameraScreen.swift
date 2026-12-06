@@ -17,6 +17,8 @@ struct CameraScreen: View {
     @AppStorage("timer") private var timer = 0
     @AppStorage("format") private var format = "heif-12"
     @AppStorage("language") private var language = "en"
+    @AppStorage("aspect") private var aspect = "4:3"
+    @AppStorage("scene") private var scene = "auto"
 
     @State private var flashVisible = false
     @State private var showSettings = false
@@ -40,6 +42,7 @@ struct CameraScreen: View {
             }
             .ignoresSafeArea()
 
+            if aspect != "4:3" { AspectMask(aspect: aspect) }
             if showGrid { GridOverlay() }
             LevelIndicator(motion: coach.motion)
             if showGuide { AimGuide(coach: coach) }
@@ -159,11 +162,23 @@ struct CameraScreen: View {
 
     /// Like the Camera app's top row: flash, timer, EV, format. Each opens its control.
     private var statusRow: some View {
-        HStack(spacing: 28) {
+        HStack(spacing: 20) {
             Button { openPanel(.flash) } label: {
                 Image(systemName: flash == "on" ? "bolt.fill" : (flash == "auto" ? "bolt.badge.automatic.fill" : "bolt.slash.fill"))
                     .font(.system(size: 18))
                     .foregroundStyle(flash == "off" ? Color.white : Color.yellow)
+            }
+            if scene != "auto" {
+                Button { openPanel(.scene) } label: {
+                    Label(Self.sceneName(scene), systemImage: "sparkles")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.yellow)
+                }
+            }
+            if aspect != "4:3" {
+                Button { openPanel(.aspect) } label: {
+                    Text(aspect).font(.system(size: 14, weight: .semibold)).foregroundStyle(.yellow)
+                }
             }
             if timer > 0 {
                 Button { openPanel(.timer) } label: {
@@ -316,6 +331,15 @@ struct CameraScreen: View {
             }
             countdown = nil
             camera.capturePhoto()
+        }
+    }
+
+    private static func sceneName(_ id: String) -> String {
+        switch id {
+        case "coffee": return tr("Coffee", "قهوة")
+        case "portrait": return tr("Portrait", "بورتريه")
+        case "kids": return tr("Kids", "أطفال")
+        default: return ""
         }
     }
 

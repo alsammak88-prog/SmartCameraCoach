@@ -34,4 +34,5 @@ struct SceneSnapshot {
     var isoRange: ClosedRange<Float>
     var shutterRange: ClosedRange<Double>
     var advanced: Bool                        // tip detail: advanced adds numbers
+    var scene: String = "auto"               // picked scene: auto, coffee, portrait, kids
 }

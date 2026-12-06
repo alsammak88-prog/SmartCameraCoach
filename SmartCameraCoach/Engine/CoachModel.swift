@@ -251,7 +251,8 @@ final class CoachModel: ObservableObject {
             apertureStops: state.apertureStops,
             isoRange: state.isoRange,
             shutterRange: state.shutterRange,
-            advanced: UserDefaults.standard.string(forKey: "tipDetail") == "advanced"
+            advanced: UserDefaults.standard.string(forKey: "tipDetail") == "advanced",
+            scene: UserDefaults.standard.string(forKey: "scene") ?? "auto"
         )
 
         requestToken += 1

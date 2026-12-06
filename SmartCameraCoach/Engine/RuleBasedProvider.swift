@@ -55,6 +55,26 @@ struct RuleBasedProvider: SuggestionProvider {
             lensReason = tr("Step back and use 2x: the object keeps its shape and the background gets simpler.",
                             "ارجع خطوة واستخدم 2x: الشي يحافظ على شكله والخلفية تصير أبسط.")
         }
+        // A picked scene overrides the automatic lens choice.
+        switch s.scene {
+        case "coffee":
+            if faces.isEmpty {
+                lens = nearestLens(2)
+                lensReason = tr("Coffee corner: 2x from a step back keeps the cup's shape and a simple background.",
+                                "ركن القهوة: 2x من خطوة للخلف يحافظ على شكل الكوب ويبسّط الخلفية.")
+            }
+        case "portrait":
+            lens = nearestLens(2)
+            lensReason = tr("Portrait: 2x is flattering for faces. Step back if the face gets too big.",
+                            "بورتريه: 2x يجمّل الوجه. ارجع خطوة إذا صار الوجه كبير.")
+        case "kids":
+            if subjectArea > 0.012 {
+                lens = nearestLens(1)
+                lensReason = tr("Kids: 1x lets you stay close and move fast with them.",
+                                "أطفال: 1x يخليك قريب منهم وتتحرك بسرعة.")
+            }
+        default: break
+        }
         // Never suggest 0.5x for close faces (distortion).
         if lens < 1 && !faces.isEmpty { lens = nearestLens(1) }
 
@@ -101,6 +121,11 @@ struct RuleBasedProvider: SuggestionProvider {
             shutterReason = tr("Something is moving, so the shutter is faster than usual.",
                                "فيه شي يتحرك، فالشتر أسرع من المعتاد.")
         }
+        if s.scene == "kids" && allowed > Tuning.highMotionShutter {
+            allowed = Tuning.highMotionShutter
+            shutterReason = tr("Kids move fast, so the shutter stays at 1/500 or faster.",
+                               "الأطفال يتحركون بسرعة، فالشتر يبقى 1/500 أو أسرع.")
+        }
         if !faces.isEmpty && allowed > Tuning.faceShutter {
             allowed = Tuning.faceShutter
             shutterReason = tr("Faces move a little, so the shutter stays at 1/125 or faster.",
@@ -131,7 +156,8 @@ struct RuleBasedProvider: SuggestionProvider {
             apertureReason = tr("A middle opening balances light and sharpness.",
                                 "فتحة متوسطة توازن بين الضوء والحدة.")
             let dim = s.sceneEV < Tuning.dimEV
-            let closeSubject = faceWidth > Tuning.closeFaceWidth
+            let closeSubject = s.scene == "coffee" || s.scene == "portrait"
+                || faceWidth > Tuning.closeFaceWidth
                 || (faces.isEmpty && subjectArea > Tuning.closeSubjectArea && s.sceneEV < Tuning.daylightEV)
             let wideScene = faces.count >= 3
                 || s.sceneEV > Tuning.brightEV
@@ -248,6 +274,21 @@ struct RuleBasedProvider: SuggestionProvider {
             add(45, "clutter", tr("Busy background: lower the phone so a plain wall is behind the subject.",
                                   "الخلفية مزدحمة: نزّل الجوال لين يصير الجدار خلف الهدف."),
                 tr("A busy background pulls attention from the subject.", "الخلفية المزدحمة تشتت عن الهدف."))
+        }
+        switch s.scene {
+        case "coffee":
+            add(60, "scene-coffee", tr("Coffee: put the cup by a window and shoot from slightly above.",
+                                       "قهوة: حط الكوب جنب شباك وصوّر من فوق شوي."),
+                tr("Soft side light makes the drink look rich.", "الضوء الجانبي الناعم يخلي المشروب يبان غني."))
+        case "portrait":
+            add(60, "scene-portrait", tr("Portrait: tap the eyes to focus and keep light on the face.",
+                                         "بورتريه: اضغط على العيون للتركيز وخلّ الضوء على الوجه."),
+                tr("Sharp eyes make a portrait feel alive.", "العيون الحادة تخلي البورتريه حي."))
+        case "kids":
+            add(60, "scene-kids", tr("Kids: shoot a few in a row and get down to their eye level.",
+                                     "أطفال: صوّر كم صورة ورا بعض وانزل لمستوى عيونهم."),
+                tr("Most shots of moving kids are blurry, so take extra.", "أغلب صور الأطفال المتحركين تطلع مهزوزة، فصوّر زيادة."))
+        default: break
         }
         let topTips = tips.sorted(by: { $0.impact > $1.impact }).prefix(Tuning.maxTips).map { $0.tip }
 

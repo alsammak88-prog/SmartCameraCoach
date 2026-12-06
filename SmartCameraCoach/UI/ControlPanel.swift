@@ -3,11 +3,13 @@ import SwiftUI
 /// The camera controls, laid out like the iPhone Camera app: a grid of round
 /// buttons; tapping one shows a row of values to pick from.
 enum ControlKind: String, CaseIterable, Identifiable {
-    case flash, timer, exposure, format, aperture, shutter, iso, whiteBalance, focus, grid, histogram, settings
+    case scene, aspect, flash, timer, exposure, format, aperture, shutter, iso, whiteBalance, focus, grid, histogram, settings
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .scene: return tr("Scene", "المشهد")
+        case .aspect: return tr("Aspect", "القياس")
         case .flash: return tr("Flash", "الفلاش")
         case .timer: return tr("Timer", "المؤقت")
         case .exposure: return tr("Exposure", "التعريض")
@@ -45,6 +47,8 @@ struct ControlPanel: View {
     @AppStorage("flash") private var flash = "off"
     @AppStorage("timer") private var timer = 0
     @AppStorage("format") private var format = "heif-12"
+    @AppStorage("scene") private var scene = "auto"
+    @AppStorage("aspect") private var aspect = "4:3"
     @AppStorage("showGrid") private var showGrid = true
     @AppStorage("showHistogram") private var showHistogram = false
     @AppStorage("language") private var language = "en"
@@ -84,7 +88,7 @@ struct ControlPanel: View {
     // MARK: - Grid
 
     private var grid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 16) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 10) {
             ForEach(ControlKind.allCases) { kind in
                 Button {
                     if kind == .settings { onSettings() } else { selected = kind }
@@ -127,6 +131,8 @@ struct ControlPanel: View {
 
     private func symbol(_ kind: ControlKind) -> String {
         switch kind {
+        case .scene: return "sparkles"
+        case .aspect: return "aspectratio"
         case .flash: return flash == "on" ? "bolt.fill" : (flash == "auto" ? "bolt.badge.automatic.fill" : "bolt.slash.fill")
         case .timer: return "timer"
         case .exposure: return "plusminus"
@@ -145,6 +151,8 @@ struct ControlPanel: View {
     private func isActive(_ kind: ControlKind) -> Bool {
         let live = camera.live
         switch kind {
+        case .scene: return scene != "auto"
+        case .aspect: return aspect != "4:3"
         case .flash: return flash != "off"
         case .timer: return timer > 0
         case .exposure: return !(live?.isCustom ?? false) && abs(live?.bias ?? 0) > 0.05
@@ -251,6 +259,19 @@ struct ControlPanel: View {
         let suggestion = coach.suggestion
         var model = Model()
         switch kind {
+        case .scene:
+            let values = ["auto", "coffee", "portrait", "kids"]
+            model.options = [tr("Auto", "تلقائي"), tr("Coffee corner", "ركن القهوة"),
+                             tr("Portrait", "بورتريه"), tr("Kids", "أطفال")].enumerated().map { i, label in
+                Option(label: label) { scene = values[i] }
+            }
+            model.current = values.firstIndex(of: scene)
+            model.note = tr("Tunes the tips for what you shoot", "يضبط النصايح حسب اللي تصوره")
+        case .aspect:
+            let values = ["4:3", "16:9", "1:1"]
+            model.options = values.map { v in Option(label: v) { aspect = v } }
+            model.current = values.firstIndex(of: aspect)
+            model.note = tr("Photo shape (RAW stays full)", "شكل الصورة (RAW يبقى كامل)")
         case .flash:
             let values = ["off", "auto", "on"]
             model.options = [tr("Off", "مطفي"), tr("Auto", "تلقائي"), tr("On", "شغال")].enumerated().map { i, label in
@@ -269,7 +290,8 @@ struct ControlPanel: View {
             }
             model.current = (live?.isCustom ?? false) ? nil : nearest(values, live.map { Double($0.bias) }, log: false)
             model.suggested = nearest(values, suggestion?.ev, log: false)
-            if live?.isCustom ?? false { model.note = tr("Manual exposure on", "التعريض يدوي") }
+            model.note = (live?.isCustom ?? false) ? tr("Manual exposure on", "التعريض يدوي")
+                : tr("+ brighter · − darker", "+ أفتح · − أغمق")
         case .format:
             let formats = camera.formatOptions
             model.options = formats.map { f in Option(label: f.label + " MP") { format = f.id } }
@@ -283,6 +305,7 @@ struct ControlPanel: View {
                 }
                 model.current = nearest(values, live.map { Double($0.lensAperture) }, log: true)
                 model.suggested = nearest(values, suggestion?.aperture.map { Double($0) }, log: true)
+                model.note = tr("Lower f = more light, blurrier back", "f أقل = ضوء أكثر وخلفية أنعم")
             } else {
                 model.empty = tr("This lens has a fixed aperture. Switch to 1x or 2x to change it.",
                                  "هذي العدسة فتحتها ثابتة. حوّل على 1x أو 2x عشان تغيرها.")
@@ -300,6 +323,7 @@ struct ControlPanel: View {
             model.options = values.map { v in Option(label: "\(Int(v))") { coach.setISO(Float(v)) } }
             model.current = nearest(values, live.map { Double($0.iso) }, log: true)
             model.suggested = nearest(values, suggestion.map { Double($0.iso) }, log: true)
+            model.note = tr("Higher = brighter but grainier", "أعلى = أفتح لكن تشويش أكثر")
         case .whiteBalance:
             model.options = Self.kelvins.map { k in
                 Option(label: k == 0 ? tr("Auto", "تلقائي") : "\(k)K") { camera.setWhiteBalance(k) }

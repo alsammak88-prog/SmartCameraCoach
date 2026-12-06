@@ -229,7 +229,53 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         save(processed: entry.processed, raw: entry.raw)
     }
 
-    private func save(processed: Data?, raw: Data?) {
+    /// Cuts the photo to the chosen shape (16:9 or 1:1). Returns the original data
+    /// when the shape is 4:3 or anything goes wrong, so a photo is never lost.
+    private static func cropped(_ data: Data, aspect: String) -> Data {
+        guard aspect != "4:3", let source = CGImageSourceCreateWithData(data as CFData, nil),
+              var properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return data }
+        // Upright pixels, so the crop is taken from the portrait picture.
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+        ]
+        guard let full = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return data }
+        let w = CGFloat(full.width), h = CGFloat(full.height)
+        let r = PhotoAspect.ratio(aspect)
+        let cropWidth = r >= w / h ? w : (h * r).rounded()
+        let cropHeight = r >= w / h ? (w / r).rounded() : h
+        let rect = CGRect(x: ((w - cropWidth) / 2).rounded(), y: ((h - cropHeight) / 2).rounded(),
+                          width: cropWidth, height: cropHeight)
+        guard let piece = full.cropping(to: rect) else { return data }
+        properties[kCGImagePropertyOrientation] = 1
+        if var tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+            tiff[kCGImagePropertyTIFFOrientation] = 1
+            properties[kCGImagePropertyTIFFDictionary] = tiff
+        }
+        if var exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+            exif[kCGImagePropertyExifPixelXDimension] = nil
+            exif[kCGImagePropertyExifPixelYDimension] = nil
+            properties[kCGImagePropertyExifDictionary] = exif
+        }
+        properties[kCGImagePropertyPixelWidth] = nil
+        properties[kCGImagePropertyPixelHeight] = nil
+        properties[kCGImageDestinationLossyCompressionQuality] = 0.92
+        let output = NSMutableData()
+        for type in ["public.heic", "public.jpeg"] {
+            guard let destination = CGImageDestinationCreateWithData(output, type as CFString, 1, nil) else { continue }
+            CGImageDestinationAddImage(destination, piece, properties as CFDictionary)
+            if CGImageDestinationFinalize(destination) { return output as Data }
+            output.setLength(0)
+        }
+        return data
+    }
+
+    private func save(processed original: Data?, raw: Data?) {
+        let aspect = UserDefaults.standard.string(forKey: "aspect") ?? "4:3"
+        let processed = original.map { Self.cropped($0, aspect: aspect) }
         // RAW goes to Photos as a .dng file (adding it as raw bytes fails with error 3300).
         var rawURL: URL?
         if let raw {
