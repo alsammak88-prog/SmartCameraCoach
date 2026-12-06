@@ -56,6 +56,8 @@ enum Tuning {
     static let daylightEV = 11.0
     static let closeFaceWidth = 0.28                     // face wider than this fraction = close subject
     static let closeSubjectArea = 0.30
+    /// A subject already this big in the frame keeps the current lens (no room to step back for 2x).
+    static let lensKeepFill = 0.22
 
     // MARK: Exposure compensation
     static let clippedThreshold = 0.03
@@ -100,6 +102,5 @@ enum Tuning {
     static let photographerTimeout: TimeInterval = 12     // wait this long for the on-device photographer
     static let closeEnoughFill = 0.18                     // "step closer" is done when the subject fills this much
     static let farEnoughFill = 0.55                       // "step back" is done below this
-    static let stepHold: TimeInterval = 0.6               // a measured step must hold this long             // scene label confidence for auto scene detection
     static let coffeeLabels = ["coffee", "cup", "mug", "beverage", "drink", "tea", "espresso", "cappuccino", "latte"]
 }

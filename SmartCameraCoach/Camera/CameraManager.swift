@@ -72,6 +72,8 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
     @Published private(set) var whiteBalance = 0
     /// nil means autofocus, otherwise the locked lens position (0 near, 1 far).
     @Published private(set) var focusPosition: Float?
+    /// Focus and exposure held in place by a long press (AE/AF LOCK).
+    @Published private(set) var aeafLocked = false
 
     let session = AVCaptureSession()
     let analyzer = SceneAnalyzer()
@@ -431,7 +433,27 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
                 }
             }
             device.unlockForConfiguration()
-            DispatchQueue.main.async { self.focusPosition = nil }
+            DispatchQueue.main.async {
+                self.focusPosition = nil
+                self.aeafLocked = false
+            }
+        }
+    }
+
+    /// Long press: focus and meter at a point, then hold both until the next tap.
+    func lockFocusExposure(at point: CGPoint) {
+        focus(at: point)
+        sessionQueue.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            guard let self, let device = self.device else { return }
+            do { try device.lockForConfiguration() } catch { return }
+            _ = ExceptionCatcher.catchException {
+                if device.isFocusModeSupported(.locked) { device.focusMode = .locked }
+                if device.exposureMode != .custom, device.isExposureModeSupported(.locked) {
+                    device.exposureMode = .locked
+                }
+            }
+            device.unlockForConfiguration()
+            DispatchQueue.main.async { self.aeafLocked = true }
         }
     }
 
@@ -623,7 +645,8 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         }
         let bias = min(max(ev, device.minExposureTargetBias), device.maxExposureTargetBias)
         let failure = ExceptionCatcher.catchException {
-            if device.isExposureModeSupported(.continuousAutoExposure) {
+            // A locked exposure stays locked; the bias still brightens or darkens it.
+            if device.exposureMode != .locked, device.isExposureModeSupported(.continuousAutoExposure) {
                 device.exposureMode = .continuousAutoExposure
             }
             device.setExposureTargetBias(bias, completionHandler: nil)

@@ -37,15 +37,22 @@ final class CoachModel: ObservableObject {
     private var scanToken = 0
     private var autoZoomed = false
 
-    /// The on-device photographer's plan, and the step being worked on.
+    /// The on-device photographer's plan for the scene.
     @Published private(set) var plan: ShotPlan?
-    @Published private(set) var stepIndex = 0
-    /// True while the current step can't be measured, so the user taps "Done".
-    @Published private(set) var stepNeedsConfirm = false
     private var awaitingPlan = false
     private var planTilt: Double?
-    private var stepGoodSince: Date?
     private var lastFill: Double = 0
+
+    /// Latest measurements, handed to the photographer and the critic.
+    private(set) var lastStats: FrameStats?
+    private(set) var lastView: Framer.ViewQuality?
+    var currentSceneEV: Double? { smoothedEV }
+
+    /// Problems to fix before pressing the shutter.
+    enum ShotWarning: String, CaseIterable {
+        case shake, highlights, backlit, tooDark
+    }
+    @Published private(set) var warnings: [ShotWarning] = []
 
     enum ShotProblem: String {
         case busyBackground, tooManyThings, subjectSmall, weakShot
@@ -134,8 +141,6 @@ final class CoachModel: ObservableObject {
         autoZoomed = false
         plan = nil
         planTilt = nil
-        stepIndex = 0
-        stepNeedsConfirm = false
         scanState = .searching
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         scanToken += 1
@@ -162,9 +167,9 @@ final class CoachModel: ObservableObject {
             guard let image else { self.awaitingPlan = false; return }
             let m = self.motion.sample()
             let zoom = Double(self.camera?.displayZoom ?? 1)
-            let arabic = UserDefaults.standard.string(forKey: "language") == "ar"
+            let facts = SceneFacts.describe(stats: self.lastStats, view: self.lastView, sceneEV: self.smoothedEV)
             Task {
-                let result = await Photographer.plan(for: image, elevation: m.elevationDegrees, zoom: zoom, arabic: arabic)
+                let result = await Photographer.plan(for: image, facts: facts, elevation: m.elevationDegrees, zoom: zoom)
                 await MainActor.run {
                     guard token == self.scanToken, self.scanState == .searching else { return }
                     self.awaitingPlan = false
@@ -189,62 +194,17 @@ final class CoachModel: ObservableObject {
             autoZoomed = true
             setLens(stop)
         }
-        stepIndex = 0
-        stepGoodSince = nil
+        // Exposure the photographer asked for, unless the user set exposure by hand.
+        if camera?.isCustomExposure != true {
+            switch plan.exposure {
+            case .protectHighlights: camera?.setEV(-0.7)
+            case .brighten: camera?.setEV(0.5)
+            case .fine: break
+            }
+        }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        // No step-by-step coaching: go straight to locking the yellow frame.
+        // Straight to locking the yellow frame.
         scanState = .searching
-    }
-
-    /// "Done" on a step the app can't check by itself.
-    func confirmStep() {
-        advanceStep()
-    }
-
-    private func advanceStep() {
-        guard let plan, scanState == .coaching else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        stepIndex += 1
-        stepGoodSince = nil
-        if stepIndex >= plan.steps.count {
-            scanState = .searching      // all steps done: lock the frame on the new view
-        } else {
-            stepNeedsConfirm = !Self.measurable(plan.steps[stepIndex].action)
-        }
-    }
-
-    /// Checks the current step with the sensors, about 8 times a second.
-    private func checkStep() {
-        guard scanState == .coaching, let plan, stepIndex < plan.steps.count else { return }
-        let action = plan.steps[stepIndex].action
-        let m = motion.sample()
-        let good: Bool
-        switch action {
-        case .lowerPhone, .raisePhone, .tiltUp, .tiltDown:
-            let target = planTilt ?? 0
-            good = abs(m.elevationDegrees - target) <= Tuning.tiltTolerance
-        case .stepCloser:
-            good = lastFill >= Tuning.closeEnoughFill
-        case .stepBack:
-            good = lastFill <= Tuning.farEnoughFill
-        case .holdSteady:
-            good = m.stillSeconds >= 1
-        default:
-            return              // the user taps Done
-        }
-        if good {
-            if stepGoodSince == nil { stepGoodSince = Date() }
-            if let since = stepGoodSince, Date().timeIntervalSince(since) >= Tuning.stepHold { advanceStep() }
-        } else {
-            stepGoodSince = nil
-        }
-    }
-
-    private static func measurable(_ action: ShotAction) -> Bool {
-        switch action {
-        case .lowerPhone, .raisePhone, .tiltUp, .tiltDown, .stepCloser, .stepBack, .holdSteady: return true
-        default: return false
-        }
     }
 
     private static func tilt(for height: ShotHeight) -> Double {
@@ -280,8 +240,6 @@ final class CoachModel: ObservableObject {
         awaitingPlan = false
         plan = nil
         planTilt = nil
-        stepIndex = 0
-        stepNeedsConfirm = false
         clearFraming()
     }
 
@@ -299,6 +257,7 @@ final class CoachModel: ObservableObject {
     // MARK: - Framing guide
 
     private func handleFraming(_ result: Framer.Result) {
+        lastView = result.view
         // Problems and focus follow the live view in every state.
         if result.crop != nil {
             judge(result.view, subject: result.subject)
@@ -362,7 +321,7 @@ final class CoachModel: ObservableObject {
     /// Keeps focus and metering on the subject, like tapping on it, unless the
     /// user tapped or set focus by hand.
     private func focusOnSubject(_ subject: Framer.Subject?) {
-        guard let subject, let camera, camera.focusPosition == nil,
+        guard let subject, let camera, camera.focusPosition == nil, !camera.aeafLocked,
               Date().timeIntervalSince(lastUserTap) > Tuning.tapFocusHold else { return }
         let center = CGPoint(x: subject.rect.midX, y: subject.rect.midY)
         let moved = lastFocusPoint.map { hypot($0.x - center.x, $0.y - center.y) > 0.08 } ?? true
@@ -466,7 +425,7 @@ final class CoachModel: ObservableObject {
         camera.refreshLive(state)
         if UserDefaults.standard.bool(forKey: "showHistogram") { histogram = stats.histogram }
         updateFrameBox()
-        checkStep()
+        lastStats = stats
 
         let m = motion.sample()
         let aperture = Double(state.lensAperture)
@@ -483,6 +442,16 @@ final class CoachModel: ObservableObject {
 
         let shake = min(1, max(0, (m.rotationRate - Tuning.shakeStartRate)
                                / (Tuning.shakeFullRate - Tuning.shakeStartRate)))
+
+        var found: [ShotWarning] = []
+        if shake > 0.6 { found.append(.shake) }
+        if stats.clippedFraction > Tuning.clippedThreshold * 2 { found.append(.highlights) }
+        if let sl = stats.subjectLuma, let bl = stats.backgroundLuma,
+           Tuning.lumaGamma * log2(max(bl, 0.02) / max(sl, 0.02)) > Tuning.backlitStops {
+            found.append(.backlit)
+        }
+        if smoothed < Tuning.tripodEV && m.stillSeconds < 1 && shake > 0.3 { found.append(.tooDark) }
+        if found != warnings { warnings = found }
 
         let picked = UserDefaults.standard.string(forKey: "scene") ?? "auto"
         let sceneForEngine = picked == "auto" ? (detectedScene ?? "auto") : picked

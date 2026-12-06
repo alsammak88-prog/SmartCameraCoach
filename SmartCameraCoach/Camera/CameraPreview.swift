@@ -11,30 +11,39 @@ struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
     var onTap: ((CGPoint, CGPoint) -> Void)?
     var onVerticalDrag: ((DragPhase, CGFloat) -> Void)?
+    var onLongPress: ((CGPoint, CGPoint) -> Void)?
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
         view.backgroundColor = .black
         view.videoPreviewLayer.session = session
         view.videoPreviewLayer.videoGravity = .resizeAspectFill
-        view.addGestureRecognizer(UITapGestureRecognizer(target: view, action: #selector(PreviewView.handleTap(_:))))
+        let tap = UITapGestureRecognizer(target: view, action: #selector(PreviewView.handleTap(_:)))
+        let long = UILongPressGestureRecognizer(target: view, action: #selector(PreviewView.handleLongPress(_:)))
+        long.minimumPressDuration = 0.6
+        tap.require(toFail: long)
+        view.addGestureRecognizer(tap)
+        view.addGestureRecognizer(long)
         let pan = UIPanGestureRecognizer(target: view, action: #selector(PreviewView.handlePan(_:)))
         pan.maximumNumberOfTouches = 1
         pan.delegate = view
         view.addGestureRecognizer(pan)
         view.onTap = onTap
         view.onVerticalDrag = onVerticalDrag
+        view.onLongPress = onLongPress
         return view
     }
 
     func updateUIView(_ uiView: PreviewView, context: Context) {
         uiView.onTap = onTap
         uiView.onVerticalDrag = onVerticalDrag
+        uiView.onLongPress = onLongPress
     }
 
     final class PreviewView: UIView, UIGestureRecognizerDelegate {
         var onTap: ((CGPoint, CGPoint) -> Void)?
         var onVerticalDrag: ((DragPhase, CGFloat) -> Void)?
+        var onLongPress: ((CGPoint, CGPoint) -> Void)?
 
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
 
@@ -47,6 +56,13 @@ struct CameraPreview: UIViewRepresentable {
             let point = recognizer.location(in: self)
             let devicePoint = videoPreviewLayer.captureDevicePointConverted(fromLayerPoint: point)
             onTap?(point, devicePoint)
+        }
+
+        @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+            guard recognizer.state == .began else { return }
+            let point = recognizer.location(in: self)
+            let devicePoint = videoPreviewLayer.captureDevicePointConverted(fromLayerPoint: point)
+            onLongPress?(point, devicePoint)
         }
 
         @objc func handlePan(_ recognizer: UIPanGestureRecognizer) {

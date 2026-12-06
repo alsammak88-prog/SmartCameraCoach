@@ -131,7 +131,18 @@ struct CameraScreen: View {
             // No step-by-step coaching any more: the yellow frame is the whole guide.
             EmptyView()
         case .locked:
-            GuidePills(coach: coach)
+            VStack(spacing: 4) {
+                GuidePills(coach: coach)
+                if let plan = coach.plan {
+                    Text(Self.planLine(plan))
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.8)
+                        .padding(.horizontal, 16)
+                }
+            }
         }
     }
 
@@ -174,6 +185,12 @@ struct CameraScreen: View {
                 showFocusBox(at: point)
             }, onVerticalDrag: { phase, distance in
                 exposureDrag(phase, distance)
+            }, onLongPress: { point, devicePoint in
+                if panelOpen { closePanel(); return }
+                camera.lockFocusExposure(at: devicePoint)
+                coach.userTappedFocus()
+                showFocusBox(at: point)
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             })
 
             if aspect != "4:3" { AspectMask(aspect: aspect) }
@@ -188,6 +205,31 @@ struct CameraScreen: View {
             }
 
             if showGuide { subjectChip }
+
+            VStack(spacing: 6) {
+                if camera.aeafLocked {
+                    Text(tr("AE/AF LOCK", "قفل التركيز والتعريض"))
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.yellow))
+                }
+                Spacer()
+                if let warning = coach.warnings.first {
+                    Label(Self.warningText(warning), systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color.orange))
+                        .padding(.bottom, 10)
+                }
+            }
+            .padding(.top, 10)
+            .allowsHitTesting(false)
+            .animation(.easeOut(duration: 0.2), value: coach.warnings)
+            .animation(.easeOut(duration: 0.2), value: camera.aeafLocked)
 
             if showHistogram && coach.scanState != .locked {
                 VStack {
@@ -260,7 +302,7 @@ struct CameraScreen: View {
         focusToken += 1
         let token = focusToken
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-            guard token == focusToken else { return }
+            guard token == focusToken, !camera.aeafLocked else { return }
             withAnimation(.easeOut(duration: 0.3)) { focusPoint = nil }
         }
     }
@@ -485,6 +527,25 @@ struct CameraScreen: View {
             }
             countdown = nil
             camera.capturePhoto()
+        }
+    }
+
+    /// The photographer's tip, plus the one thing stealing attention, if any.
+    static func planLine(_ plan: ShotPlan) -> String {
+        var text = plan.tip
+        let distraction = plan.distraction.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !distraction.isEmpty, plan.background == .competes {
+            text += tr(" · Move the \(distraction) out of the frame", " · شيل \(distraction) من الكادر")
+        }
+        return text
+    }
+
+    static func warningText(_ warning: CoachModel.ShotWarning) -> String {
+        switch warning {
+        case .shake: return tr("Hold still, the photo will blur", "ثبّت يدك، الصورة بتطلع مهزوزة")
+        case .highlights: return tr("Bright area burning: drag the sun down", "فيه منطقة محترقة: نزّل الشمس شوي")
+        case .backlit: return tr("Light is behind the subject", "الضوء ورا الموضوع")
+        case .tooDark: return tr("Too dark: rest the phone on something", "المكان مظلم: سند الجوال على شي")
         }
     }
 

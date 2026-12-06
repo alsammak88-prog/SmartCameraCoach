@@ -32,7 +32,14 @@ struct RuleBasedProvider: SuggestionProvider {
         }
         var lens = nearestLens(s.currentZoom)
         var lensReason = tr("Keeps your current lens.", "تبقى العدسة الحالية كما هي.")
-        if faces.count == 1 {
+        // 2x only helps when there is room to step back and the background is busy.
+        let busyBehind = f.backgroundEdgeDensity > Tuning.clutterEdge
+        let bigInFrame = subjectArea > Tuning.lensKeepFill
+        if faces.count == 1 && faceWidth > Tuning.closeFaceWidth * 1.3 {
+            lens = nearestLens(1)
+            lensReason = tr("The face is already close, so 1x keeps the whole head in.",
+                            "الوجه قريب أصلا، فعدسة 1x تخلي الراس كامل.")
+        } else if faces.count == 1 {
             lens = nearestLens(2)
             lensReason = tr("2x gives a flattering perspective for faces. Step back a little if the face gets too big.",
                             "عدسة 2x تعطي منظورا جميلا للوجوه. ارجع خطوة للخلف إذا صار الوجه كبيرا.")
@@ -48,7 +55,7 @@ struct RuleBasedProvider: SuggestionProvider {
             lens = nearestLens(4)
             lensReason = tr("The subject is far away, so 4x brings it closer.",
                             "الهدف بعيد، فعدسة 4x تقربه.")
-        } else if f.subjectRect != nil, subjectArea > 0.06, s.currentZoom < 1.8 {
+        } else if f.subjectRect != nil, subjectArea > 0.06, !bigInFrame, busyBehind, s.currentZoom < 1.8 {
             // Close objects at 1x or 0.5x get stretched; 2x from a step back keeps their
             // shape and shows less of the table behind them.
             lens = nearestLens(2)
@@ -58,12 +65,12 @@ struct RuleBasedProvider: SuggestionProvider {
         // A picked scene overrides the automatic lens choice.
         switch s.scene {
         case "coffee":
-            if faces.isEmpty {
+            if faces.isEmpty && busyBehind && !bigInFrame {
                 lens = nearestLens(2)
                 lensReason = tr("Coffee corner: 2x from a step back keeps the cup's shape and a simple background.",
                                 "ركن القهوة: 2x من خطوة للخلف يحافظ على شكل الكوب ويبسّط الخلفية.")
             }
-        case "portrait":
+        case "portrait" where faceWidth <= Tuning.closeFaceWidth * 1.3:
             lens = nearestLens(2)
             lensReason = tr("Portrait: 2x is flattering for faces. Step back if the face gets too big.",
                             "بورتريه: 2x يجمّل الوجه. ارجع خطوة إذا صار الوجه كبير.")

@@ -2,14 +2,6 @@ import CoreGraphics
 import Foundation
 import FoundationModels
 
-/// What the photographer asks for next.
-@Generable
-enum ShotAction {
-    case lowerPhone, raisePhone, tiltUp, tiltDown
-    case stepCloser, stepBack, moveLeft, moveRight
-    case clearClutter, faceTheLight, holdSteady
-}
-
 @Generable
 enum ShotHeight {
     case eyeLevel, chestLevel, tableLevel, fromAbove, straightDown
@@ -22,32 +14,66 @@ enum ShotLens {
 
 @Generable
 enum ShotSubjectKind {
-    case person, child, group, foodOrDrink, object, pet, landscape, interior
+    case person, child, group, foodOrDrink, product, object, pet, landscape, interior
+}
+
+/// Does the background help the subject or fight it?
+@Generable
+enum BackgroundVerdict {
+    case supports, competes, plain
 }
 
 @Generable
-struct ShotStep {
-    @Guide(description: "The action the beginner must do")
-    var action: ShotAction
-    @Guide(description: "The instruction shown on screen, at most 8 words, specific to this scene")
-    var text: String
+enum LightDirection {
+    case front, side, behind, top, mixed
 }
 
-/// A professional photographer's plan for the scene in front of the camera.
+@Generable
+enum ExposureAdvice {
+    case fine, protectHighlights, brighten
+}
+
+/// A professional photographer's reading of the scene and plan for it.
 @Generable
 struct ShotPlan {
-    @Guide(description: "The main subject in 1 to 3 words, for example 'coffee cup' or 'the boy'")
+    @Guide(description: "The main subject in 1 to 3 words, for example 'espresso cup' or 'the boy'")
     var subject: String
     @Guide(description: "What kind of subject it is")
     var kind: ShotSubjectKind
-    @Guide(description: "Best camera height: people at eye level, kids at their eye level, drinks at table level or slightly above, plates from above, flat things straight down")
+    @Guide(description: "Where the main light comes from, as seen from the camera")
+    var light: LightDirection
+    @Guide(description: "supports: the background tells the subject's story and is darker or softer than it. competes: something in the background is brighter, sharper or more colourful than the subject. plain: an empty wall or surface.")
+    var background: BackgroundVerdict
+    @Guide(description: "The one object that steals attention from the subject, in 1 to 3 words, for example 'chocolate bar'. Empty when nothing does.")
+    var distraction: String
+    @Guide(description: "Best camera height for this subject")
     var height: ShotHeight
-    @Guide(description: "Best lens: ultraWide is 0.5x for rooms and landscapes, main is 1x, twoX is 2x for portraits and objects, fourX for far subjects")
+    @Guide(description: "Best lens. Follow the lens rule in the instructions.")
     var lens: ShotLens
-    @Guide(description: "Up to 3 steps in order, most important first. Empty when the shot is already good.")
-    var steps: [ShotStep]
-    @Guide(description: "One short professional tip giving the main reason, at most 12 words")
+    @Guide(description: "protectHighlights when a white or bright area is burning out, brighten when the subject is too dark, otherwise fine")
+    var exposure: ExposureAdvice
+    @Guide(description: "The single most useful thing to change, as an instruction of at most 10 words, specific to this scene")
     var tip: String
+}
+
+/// A critic's verdict on a photo that was already taken.
+@Generable
+enum CropAdvice {
+    case none, tighter, trimBottom, trimTop, trimLeft, trimRight
+}
+
+@Generable
+struct PhotoCritique {
+    @Guide(description: "Overall score from 1 (poor) to 10 (excellent), judged like a professional photo critic", .range(1...10))
+    var score: Int
+    @Guide(description: "Up to 2 things that work, each at most 10 words", .maximumCount(2))
+    var strengths: [String]
+    @Guide(description: "Up to 2 things that hurt the photo, each at most 10 words", .maximumCount(2))
+    var weaknesses: [String]
+    @Guide(description: "The one change that would improve it most next time, at most 12 words")
+    var nextTime: String
+    @Guide(description: "A crop that would improve it, or none")
+    var crop: CropAdvice
 }
 
 /// The on-device Apple Intelligence model, used as a professional photographer.
@@ -58,21 +84,36 @@ enum Photographer {
         SystemLanguageModel.default.isAvailable
     }
 
-    static func plan(for image: CGImage, elevation: Double, zoom: Double, arabic: Bool) async -> ShotPlan? {
+    /// Photography knowledge the model works from. Apple Intelligence has no
+    /// Arabic yet, so everything is in English.
+    static let playbook = """
+    You are a professional photographer coaching a beginner who holds an iPhone. \
+    You see the live camera view and measurements from the camera. Trust the measurements over your guess.
+
+    Background rule: a busy background is not bad by itself. It is good when it tells the subject's story \
+    (coffee bags and a grinder behind an espresso) and stays darker, softer or less colourful than the subject. \
+    It is bad when something in it is brighter, sharper or more colourful than the subject, \
+    for example a white label, a lamp, a window or a loud wrapper.
+
+    Lens rule: stay on main (1x) unless there is a reason. Use twoX only for one person's face or a small object \
+    when the photographer can step back and the background is busy. Use ultraWide only for rooms, \
+    landscapes and big groups, never for close faces. Use fourX only for subjects far away.
+
+    Scenes:
+    - Coffee, drinks, food: light from the side or behind at a low angle shows texture and steam. \
+    A cup reads best from table level or slightly above; a flat plate from above. Turn the handle to the side. \
+    Keep the crema or foam visible.
+    - Products and packages: keep the label readable and not burnt out; light from the front or side.
+    - People: eyes sharp and on the upper third, light from the front or side on the face, never a window behind them.
+    - Children: get down to their eye level and shoot many frames.
+    - Rooms and landscapes: keep vertical lines straight and the horizon level.
+
+    The tip is one concrete action for this scene, never generic advice.
+    """
+
+    static func plan(for image: CGImage, facts: String, elevation: Double, zoom: Double) async -> ShotPlan? {
         guard isAvailable else { return nil }
-        // Apple Intelligence does not support Arabic yet, so the plan is always in English.
-        _ = arabic
-        let language = "Write the text and tip fields in short, simple English."
-        let instructions = """
-        You are a professional photographer standing next to a beginner who holds an iPhone. \
-        You see the live camera view. Find the main subject and plan the best photo of it. \
-        Think like a pro: a plain background behind the subject, nothing distracting at the edges, \
-        the subject filling the frame, the right camera height, soft light on the subject, \
-        and a longer lens (2x) for people and objects so the background gets simpler. \
-        Give only steps the beginner can do now, in the order to do them. Do not repeat a step. \
-        \(language)
-        """
-        let session = LanguageModelSession(instructions: instructions)
+        let session = LanguageModelSession(instructions: playbook)
         let tilt = Int(elevation.rounded())
         let zoomText = String(format: "%.1f", zoom)
         do {
@@ -80,7 +121,38 @@ enum Photographer {
                 generating: ShotPlan.self,
                 options: GenerationOptions(samplingMode: .greedy)
             ) {
-                "This is the camera view right now. The phone is tilted \(tilt) degrees (0 is level, negative is looking down) at \(zoomText)x zoom. Plan the best photo of the main subject."
+                """
+                This is the camera view right now. The phone is tilted \(tilt) degrees \
+                (0 is level, negative is looking down) at \(zoomText)x zoom.
+                Camera measurements:
+                \(facts)
+                Read the scene, then plan the best photo of the main subject.
+                """
+                Attachment(image)
+            }
+            return response.content
+        } catch {
+            return nil
+        }
+    }
+
+    static func critique(_ image: CGImage, facts: String) async -> PhotoCritique? {
+        guard isAvailable else { return nil }
+        let session = LanguageModelSession(instructions: playbook + """
+
+        Now you are judging a photo that was already taken. Be honest and specific, like a critic \
+        talking to a beginner. Write in short, simple English.
+        """)
+        do {
+            let response = try await session.respond(
+                generating: PhotoCritique.self,
+                options: GenerationOptions(samplingMode: .greedy)
+            ) {
+                """
+                Judge this photo.
+                Measurements:
+                \(facts)
+                """
                 Attachment(image)
             }
             return response.content
