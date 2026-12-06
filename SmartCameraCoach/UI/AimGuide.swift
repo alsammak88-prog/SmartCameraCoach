@@ -69,35 +69,17 @@ struct GuidePills: View {
     @AppStorage("language") private var language = "en"
 
     var body: some View {
+        // One calm line: the yellow frame is the guide, no step-by-step instructions.
         ZStack {
             if coach.allAligned {
-                pill(tr("Perfect, take the photo", "ممتاز، صوّر") + scoreText, "checkmark.circle.fill", .green)
+                pill(tr("Lined up, take the photo", "مضبوطة، صوّر"), "checkmark.circle.fill", .green)
             } else if coach.frameBox != nil {
-                if let delta = coach.tiltDelta, abs(delta) > Tuning.tiltTolerance {
-                    if delta < 0 {
-                        pill(tr("Lower the phone and tilt it up a little", "نزّل الجوال وارفع زاويته شوي"),
-                             "arrow.down", .yellow)
-                    } else {
-                        pill(tr("Raise the phone and tilt it down a little", "ارفع الجوال وميّله لتحت شوي"),
-                             "arrow.up", .yellow)
-                    }
-                } else if let stop = coach.zoomHint {
-                    Button {
-                        coach.setLens(stop)
-                    } label: {
-                        pill(tr("Tap to zoom to ", "اضغط للتقريب ") + RuleBasedProvider.lensLabel(stop),
-                             "plus.magnifyingglass", .yellow)
-                    }
-                } else if coach.stepCloser {
-                    pill(tr("Step closer to the ", "قرّب من ") + Self.displayLabel(coach.subjectLabel),
-                         "figure.walk", .yellow)
-                } else if !coach.frameAligned {
-                    pill(tr("Aim at the ", "وجّه الجوال على ") + Self.displayLabel(coach.subjectLabel)
-                            + tr(": bring the + into the frame", ": خلّ + داخل الإطار"),
-                         "scope", .yellow)
-                } else if let problem = coach.problems.first {
-                    pill(text(for: problem), icon(for: problem), .orange)
-                }
+                Text(tr("Move until the yellow frame fills the screen",
+                        "حرّك الجوال لين يملأ الإطار الأصفر الشاشة"))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
         }
         .animation(.easeOut(duration: 0.2), value: coach.allAligned)

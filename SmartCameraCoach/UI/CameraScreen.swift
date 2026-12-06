@@ -25,6 +25,9 @@ struct CameraScreen: View {
     @State private var panelOpen = false
     @State private var panelControl: ControlKind?
     @State private var focusPoint: CGPoint?
+    @State private var focusToken = 0
+    @State private var dragBias: Float?
+    @State private var dragStartBias: Float = 0
     @State private var countdown: Int?
 
     var body: some View {
@@ -125,47 +128,11 @@ struct CameraScreen: View {
                     .foregroundStyle(.yellow)
             }
         case .coaching:
-            if let plan = coach.plan, coach.stepIndex < plan.steps.count {
-                VStack(spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("\(coach.stepIndex + 1)/\(plan.steps.count)")
-                            .font(.caption.weight(.bold).monospacedDigit())
-                            .foregroundStyle(.black.opacity(0.6))
-                        Text(plan.steps[coach.stepIndex].text)
-                            .font(.footnote.weight(.bold))
-                            .foregroundStyle(.black)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                        if coach.stepNeedsConfirm {
-                            Button(tr("Done", "تم")) { coach.confirmStep() }
-                                .font(.footnote.weight(.heavy))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .foregroundStyle(.yellow)
-                                .background(Capsule().fill(Color.black))
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.yellow))
-                    tipLine(plan.tip)
-                }
-            }
+            // No step-by-step coaching any more: the yellow frame is the whole guide.
+            EmptyView()
         case .locked:
-            VStack(spacing: 4) {
-                GuidePills(coach: coach)
-                if let plan = coach.plan { tipLine(plan.tip) }
-            }
+            GuidePills(coach: coach)
         }
-    }
-
-    private func tipLine(_ tip: String) -> some View {
-        Text(tip)
-            .font(.caption)
-            .foregroundStyle(.white.opacity(0.7))
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-            .padding(.horizontal, 16)
     }
 
     /// Top-left of the picture while a frame is locked: what was found, and "Ready".
@@ -200,15 +167,14 @@ struct CameraScreen: View {
     /// The live picture at the photo's own 3:4 shape, with the guides on top.
     private var viewfinder: some View {
         ZStack {
-            CameraPreview(session: camera.session) { point, devicePoint in
+            CameraPreview(session: camera.session, onTap: { point, devicePoint in
                 if panelOpen { closePanel(); return }
                 camera.focus(at: devicePoint)
                 coach.userTappedFocus()
-                focusPoint = point
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                    if focusPoint == point { focusPoint = nil }
-                }
-            }
+                showFocusBox(at: point)
+            }, onVerticalDrag: { phase, distance in
+                exposureDrag(phase, distance)
+            })
 
             if aspect != "4:3" { AspectMask(aspect: aspect) }
             if showGrid { GridOverlay() }
@@ -216,11 +182,9 @@ struct CameraScreen: View {
             if showGuide { AimGuide(coach: coach) }
 
             if let focusPoint {
-                RoundedRectangle(cornerRadius: 4)
-                    .stroke(Color.yellow, lineWidth: 1.5)
-                    .frame(width: 76, height: 76)
-                    .position(focusPoint)
+                FocusExposureBox(point: focusPoint, bias: displayedBias)
                     .allowsHitTesting(false)
+                    .transition(.scale(scale: 1.3).combined(with: .opacity))
             }
 
             if showGuide { subjectChip }
@@ -270,6 +234,56 @@ struct CameraScreen: View {
         .frame(maxWidth: .infinity)
         .clipped()
         .animation(.easeInOut(duration: 0.2), value: camera.toast)
+    }
+
+    // MARK: - Focus square and exposure
+
+    /// The square shows where the camera focuses and meters. The sun beside it
+    /// follows a vertical drag on the picture: up is brighter, down is darker.
+    private static let pointsPerEV: Float = 28
+
+    /// What the sun shows: the value being dragged, otherwise the camera's own.
+    private var displayedBias: Float {
+        if let dragBias { return dragBias }
+        guard let live = camera.live else { return 0 }
+        return live.isCustom ? 0 : live.bias
+    }
+
+    private func showFocusBox(at point: CGPoint) {
+        dragBias = nil
+        withAnimation(.easeOut(duration: 0.15)) { focusPoint = point }
+        keepFocusBox()
+    }
+
+    /// Keeps the square on screen for a few seconds after the last touch.
+    private func keepFocusBox() {
+        focusToken += 1
+        let token = focusToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            guard token == focusToken else { return }
+            withAnimation(.easeOut(duration: 0.3)) { focusPoint = nil }
+        }
+    }
+
+    private func exposureDrag(_ phase: CameraPreview.DragPhase, _ distance: CGFloat) {
+        guard focusPoint != nil, !panelOpen, let live = camera.live else { return }
+        switch phase {
+        case .began:
+            dragStartBias = displayedBias
+            dragBias = dragStartBias
+        case .changed:
+            let low = max(live.biasRange.lowerBound, -FocusExposureBox.evLimit)
+            let high = min(live.biasRange.upperBound, FocusExposureBox.evLimit)
+            let raw = dragStartBias - Float(distance) / Self.pointsPerEV
+            let value = (min(max(raw, low), high) * 10).rounded() / 10
+            if value != dragBias {
+                dragBias = value
+                coach.setEV(value)
+            }
+        case .ended:
+            break
+        }
+        keepFocusBox()
     }
 
     // MARK: - Panel

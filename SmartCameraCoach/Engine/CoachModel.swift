@@ -192,12 +192,8 @@ final class CoachModel: ObservableObject {
         stepIndex = 0
         stepGoodSince = nil
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        if plan.steps.isEmpty {
-            scanState = .searching      // straight to locking the frame
-        } else {
-            scanState = .coaching
-            stepNeedsConfirm = !Self.measurable(plan.steps[0].action)
-        }
+        // No step-by-step coaching: go straight to locking the yellow frame.
+        scanState = .searching
     }
 
     /// "Done" on a step the app can't check by itself.
@@ -453,11 +449,10 @@ final class CoachModel: ObservableObject {
         }
         if let planTilt { target = planTilt }
         tiltTarget = target
-        let delta = target.map { m.elevationDegrees - $0 }
-        tiltDelta = delta
-        let tiltOK = delta.map { abs($0) <= Tuning.tiltTolerance } ?? true
+        tiltDelta = target.map { m.elevationDegrees - $0 }
 
-        let all = frameAligned && tiltOK && problems.isEmpty
+        // Tilt angles and shot problems are not shown any more, so they must not block "lined up".
+        let all = frameAligned
         if all && !allAligned {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         }
