@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Camera screen: live preview, overlays, suggestion card, lens selector,
-/// Apply and Auto buttons, shutter (spec section 4).
+/// Camera screen, laid out like the iPhone Camera app: status row at the top,
+/// coach card, live preview with the framing guide, lens row, then the last
+/// photo, the shutter and the controls button. The controls open as a panel.
 struct CameraScreen: View {
     @StateObject private var camera = CameraManager()
     @StateObject private var coach = CoachModel()
@@ -10,49 +11,106 @@ struct CameraScreen: View {
 
     @AppStorage("autoApply") private var autoApply = false
     @AppStorage("showGrid") private var showGrid = true
+    @AppStorage("showGuide") private var showGuide = true
+    @AppStorage("showHistogram") private var showHistogram = false
+    @AppStorage("flash") private var flash = "off"
+    @AppStorage("timer") private var timer = 0
+    @AppStorage("format") private var format = "heif-12"
     @AppStorage("language") private var language = "en"
 
     @State private var flashVisible = false
     @State private var showSettings = false
+    @State private var panelOpen = false
+    @State private var panelControl: ControlKind?
+    @State private var focusPoint: CGPoint?
+    @State private var countdown: Int?
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            CameraPreview(session: camera.session)
-                .ignoresSafeArea()
+            CameraPreview(session: camera.session) { point, devicePoint in
+                if panelOpen { closePanel(); return }
+                camera.focus(at: devicePoint)
+                focusPoint = point
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    if focusPoint == point { focusPoint = nil }
+                }
+            }
+            .ignoresSafeArea()
 
             if showGrid { GridOverlay() }
             LevelIndicator(motion: coach.motion)
-            AimGuide(coach: coach)
+            if showGuide { AimGuide(coach: coach) }
+
+            if let focusPoint {
+                RoundedRectangle(cornerRadius: 4)
+                    .stroke(Color.yellow, lineWidth: 1.5)
+                    .frame(width: 76, height: 76)
+                    .position(focusPoint)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
 
             Color.black
                 .opacity(flashVisible ? 0.85 : 0)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
+            if let countdown {
+                Text("\(countdown)")
+                    .font(.system(size: 120, weight: .thin, design: .rounded))
+                    .foregroundStyle(.white)
+                    .shadow(radius: 8)
+                    .allowsHitTesting(false)
+            }
+
             VStack(spacing: 8) {
-                SuggestionCard(coach: coach, camera: camera) { showSettings = true }
-                    .padding(.top, 8)
+                statusRow
+                CoachCard(coach: coach, camera: camera) { kind in openPanel(kind) }
+                if showHistogram {
+                    HStack {
+                        HistogramView(bins: coach.histogram)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                }
                 if let toast = camera.toast {
                     Text(toast)
                         .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .background(Color.black.opacity(0.6), in: Capsule())
+                        .padding(.horizontal, 12)
                         .transition(.opacity)
                 }
                 Spacer()
                 statusMessage
-                lensSelector
-                    .padding(.bottom, 12)
-                bottomRow
-                    .padding(.bottom, 28)
+                if showGuide && !panelOpen { GuidePills(coach: coach) }
+                if !panelOpen {
+                    lensSelector
+                        .padding(.bottom, 6)
+                }
+                bottomBar
+                    .padding(.bottom, 8)
             }
             .animation(.easeInOut(duration: 0.2), value: camera.toast)
+
+            if panelOpen {
+                VStack {
+                    Spacer()
+                    ControlPanel(camera: camera, coach: coach, selected: $panelControl,
+                                 onClose: closePanel,
+                                 onSettings: { showSettings = true })
+                        .padding(.bottom, 110)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: panelOpen)
         .sheet(isPresented: $showSettings) {
-            SettingsView(camera: camera)
+            SettingsView()
         }
         .onAppear {
             coach.attach(camera)
@@ -84,18 +142,68 @@ struct CameraScreen: View {
         }
     }
 
-    // MARK: - Pieces
+    // MARK: - Panel
+
+    private func openPanel(_ kind: ControlKind?) {
+        panelControl = kind
+        panelOpen = true
+    }
+
+    private func closePanel() {
+        panelOpen = false
+        panelControl = nil
+    }
+
+    // MARK: - Top
+
+    /// Like the Camera app's top row: flash, timer, EV, format. Each opens its control.
+    private var statusRow: some View {
+        HStack(spacing: 28) {
+            Button { openPanel(.flash) } label: {
+                Image(systemName: flash == "on" ? "bolt.fill" : (flash == "auto" ? "bolt.badge.automatic.fill" : "bolt.slash.fill"))
+                    .font(.system(size: 18))
+                    .foregroundStyle(flash == "off" ? Color.white : Color.yellow)
+            }
+            if timer > 0 {
+                Button { openPanel(.timer) } label: {
+                    Label("\(timer)s", systemImage: "timer")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.yellow)
+                }
+            }
+            if let live = camera.live, !live.isCustom, abs(live.bias) > 0.05 {
+                Button { openPanel(.exposure) } label: {
+                    VStack(spacing: 0) {
+                        Text(String(format: "%+.1f", live.bias)).font(.system(size: 16, weight: .semibold, design: .rounded))
+                        Text("EV").font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(.yellow)
+                }
+            }
+            Button { openPanel(.format) } label: {
+                let label = camera.formatOptions.first(where: { $0.id == format })?.label ?? "HEIF 12"
+                let parts = label.split(separator: " ")
+                VStack(spacing: -1) {
+                    Text(String(parts.first ?? "HEIF")).font(.system(size: 15, weight: .semibold))
+                    Text(String(parts.last ?? "12")).font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+            }
+        }
+        .frame(height: 36)
+        .shadow(color: .black.opacity(0.5), radius: 2)
+    }
 
     @ViewBuilder
     private var statusMessage: some View {
         switch camera.status {
         case .unauthorized:
             VStack(spacing: 12) {
-                Text("Camera access is off.")
+                Text(tr("Camera access is off.", "الوصول للكاميرا مقفل."))
                     .font(.headline)
-                Text("Turn it on in Settings to use Camera Coach.")
+                Text(tr("Turn it on in Settings to use Camera Coach.", "شغّله من الإعدادات عشان تستخدم البرنامج."))
                     .font(.subheadline)
-                Button("Open Settings") {
+                Button(tr("Open Settings", "افتح الإعدادات")) {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
                         UIApplication.shared.open(url)
                     }
@@ -116,87 +224,102 @@ struct CameraScreen: View {
         }
     }
 
-    private var bottomRow: some View {
+    // MARK: - Bottom
+
+    /// Camera-app style lens row: ".5  1×  2  4  8", the active one in a dark circle.
+    private var lensSelector: some View {
+        HStack(spacing: 6) {
+            ForEach(camera.availableZoomStops, id: \.self) { stop in
+                let selected = abs(camera.displayZoom - stop) < 0.05
+                Button {
+                    camera.setDisplayZoom(stop)
+                } label: {
+                    Text(selected ? Self.label(for: stop) + "×" : Self.label(for: stop))
+                        .font(.system(size: selected ? 15 : 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(selected ? Color.yellow : Color.white)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Color.black.opacity(selected ? 0.55 : 0)))
+                }
+                .accessibilityLabel("\(Self.label(for: stop)) zoom")
+            }
+        }
+        .shadow(color: .black.opacity(0.5), radius: 2)
+    }
+
+    private var bottomBar: some View {
         HStack {
-            sideButton(title: tr("Auto", "تلقائي"),
-                       systemImage: autoApply ? "wand.and.stars" : "wand.and.stars.inverse",
-                       highlighted: autoApply) {
-                autoApply.toggle()
+            Button {
+                if let url = URL(string: "photos-redirect://") { UIApplication.shared.open(url) }
+            } label: {
+                Group {
+                    if let photo = camera.lastPhoto {
+                        Image(uiImage: photo).resizable().scaledToFill()
+                    } else {
+                        Color.white.opacity(0.12)
+                    }
+                }
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.6), lineWidth: 1.5))
             }
             .frame(maxWidth: .infinity)
 
             shutterButton
                 .frame(maxWidth: .infinity)
 
-            sideButton(title: tr("Apply", "تطبيق"),
-                       systemImage: "checkmark.circle.fill",
-                       highlighted: false) {
-                coach.applyNow()
+            Button {
+                if panelOpen { closePanel() } else { openPanel(nil) }
+            } label: {
+                Image(systemName: "circle.grid.3x3.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 54, height: 54)
+                    .background(Circle().fill(Color.black.opacity(0.55)))
+                    .overlay(Circle().stroke(panelOpen ? Color.yellow : Color.white.opacity(0.4), lineWidth: 2))
             }
+            .accessibilityLabel(tr("Camera controls", "أدوات الكاميرا"))
             .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 12)
     }
 
-    private func sideButton(title: String, systemImage: String, highlighted: Bool,
-                            action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 22, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-            }
-            .foregroundStyle(highlighted ? Color.black : Color.white)
-            .frame(width: 66, height: 56)
-            .background(RoundedRectangle(cornerRadius: 14)
-                .fill(highlighted ? Color.yellow : Color.black.opacity(0.45)))
-        }
-        .disabled(coach.suggestion == nil)
-        .opacity(coach.suggestion == nil ? 0.4 : 1)
-    }
-
     private var shutterButton: some View {
         Button {
-            camera.capturePhoto()
+            takePhoto()
         } label: {
             ZStack {
                 Circle()
                     .strokeBorder(Color.white, lineWidth: 4)
-                    .frame(width: 78, height: 78)
+                    .frame(width: 80, height: 80)
                 Circle()
                     .fill(Color.white)
-                    .frame(width: 64, height: 64)
+                    .frame(width: 66, height: 66)
             }
         }
         .buttonStyle(ShutterButtonStyle())
-        .disabled(camera.status != .running)
+        .disabled(camera.status != .running || countdown != nil)
         .opacity(camera.status == .running ? 1 : 0.4)
         .accessibilityLabel("Take photo")
     }
 
-    private var lensSelector: some View {
-        HStack(spacing: 10) {
-            ForEach(camera.availableZoomStops, id: \.self) { stop in
-                let selected = abs(camera.displayZoom - stop) < 0.05
-                Button {
-                    camera.setDisplayZoom(stop)
-                } label: {
-                    Text(Self.label(for: stop))
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(selected ? Color.yellow : Color.white)
-                        .frame(width: 40, height: 40)
-                        .background(Circle().fill(Color.black.opacity(selected ? 0.7 : 0.4)))
-                }
-                .accessibilityLabel("\(Self.label(for: stop)) zoom")
-            }
+    private func takePhoto() {
+        guard timer > 0 else {
+            camera.capturePhoto()
+            return
         }
-        .padding(6)
-        .background(Capsule().fill(Color.black.opacity(0.3)))
+        let seconds = timer
+        Task { @MainActor in
+            for remaining in stride(from: seconds, to: 0, by: -1) {
+                countdown = remaining
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            countdown = nil
+            camera.capturePhoto()
+        }
     }
 
     private static func label(for stop: CGFloat) -> String {
-        stop < 1 ? ".5" : "\(Int(stop))x"
+        stop < 1 ? ".5" : "\(Int(stop))"
     }
 }
 

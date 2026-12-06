@@ -3,34 +3,54 @@ import CoreGraphics
 import Foundation
 import UIKit
 
-/// Glue between the camera, the analyzer, the motion sensor and the engine.
-/// Everything here runs on the main queue.
+/// Glue between the camera, the analyzer, the framing guide, the motion sensor
+/// and the settings engine. Everything here runs on the main queue.
 final class CoachModel: ObservableObject {
 
     @Published private(set) var suggestion: Suggestion?
-    /// Where the picture's centre should go (normalised image point), nil when there is no subject.
-    @Published private(set) var aim: CGPoint?
-    @Published private(set) var aimAligned = false
+    /// The suggested framing in current view coordinates (normalised, top-left origin).
+    @Published private(set) var frameBox: CGRect?
+    @Published private(set) var frameAligned = false
+    /// A lens stop that would make the target frame fill the view.
+    @Published private(set) var zoomHint: Double?
+    @Published private(set) var stepCloser = false
     /// Current elevation minus the target elevation, in degrees (positive: tilt down).
     @Published private(set) var tiltDelta: Double?
     @Published private(set) var allAligned = false
+    @Published private(set) var histogram: [Double] = []
 
     let motion = MotionSensor()
+    let framer = Framer()
     private weak var camera: CameraManager?
     private let provider: SuggestionProvider = RuleBasedProvider()
+
+    private struct Anchor {
+        var crop: CGRect
+        var rotationX: Double
+        var rotationY: Double
+        var zoom: Double
+        var horizontalFOV: Double   // radians across the portrait width
+        var verticalFOV: Double     // radians across the portrait height
+    }
+    private var anchor: Anchor?
+    private var framingMisses = 0
+    private var subjectIsFace = false
+    private var hasSubject = false
 
     private var smoothedEV: Double?
     private var lastAccepted = Date.distantPast
     private var lastAcceptedSnapshot: SceneSnapshot?
     private var requestToken = 0
-    private var previousDesired: CGPoint?
-    private var aimMisses = 0
 
     func attach(_ camera: CameraManager) {
         self.camera = camera
         camera.analyzer.onStats = { [weak self] stats in
             DispatchQueue.main.async { self?.ingest(stats) }
         }
+        let framer = self.framer
+        camera.analyzer.onFrame = { buffer in framer.submit(buffer) }
+        framer.motionSample = { [weak motion] in motion?.sample() ?? MotionSensor.Sample() }
+        framer.onResult = { [weak self] result in self?.handleFraming(result) }
         motion.start()
     }
 
@@ -56,7 +76,7 @@ final class CoachModel: ObservableObject {
         camera?.resetToAutoExposure()
     }
 
-    // Manual changes from the chips. They switch Auto off so it does not undo them.
+    // Manual changes from the controls. They switch Auto off so it does not undo them.
     func setLens(_ zoom: Double) { camera?.setDisplayZoom(CGFloat(zoom)) }
     func setAperture(_ value: Float) { turnAutoOff(); camera?.setManual(aperture: value) }
     func setShutter(_ value: Double) { turnAutoOff(); camera?.setManual(shutter: value) }
@@ -69,15 +89,102 @@ final class CoachModel: ObservableObject {
         }
     }
 
-    // MARK: - Pipeline
+    // MARK: - Framing guide
+
+    private func handleFraming(_ result: Framer.Result) {
+        guard let crop = result.crop, let state = camera?.live else {
+            framingMisses += 1
+            if framingMisses >= Tuning.framingMissesToHide { clearFraming() }
+            return
+        }
+        framingMisses = 0
+        hasSubject = result.subject != nil
+        subjectIsFace = result.subject?.isFace ?? false
+
+        // Field of view at the zoom the frame was taken with.
+        let longSide = state.fieldOfView * .pi / 180 * (state.displayZoom / max(result.zoom, 0.1))
+        let longClamped = min(max(longSide, 0.05), 2.6)
+        let shortSide = 2 * atan(0.75 * tan(longClamped / 2))
+        anchor = Anchor(crop: crop, rotationX: result.rotationX, rotationY: result.rotationY,
+                        zoom: result.zoom, horizontalFOV: shortSide, verticalFOV: longClamped)
+        updateFrameBox()
+    }
+
+    private func clearFraming() {
+        anchor = nil
+        if frameBox != nil { frameBox = nil }
+        frameAligned = false
+        zoomHint = nil
+        stepCloser = false
+        allAligned = false
+    }
+
+    /// Moves the target frame with the phone: the gyroscope says how far the
+    /// view turned since the frame was scored, so the target stays on the scene.
+    private func updateFrameBox() {
+        guard let anchor, let state = camera?.live else { return }
+        let m = motion.sample()
+        let dx = (m.rotationY - anchor.rotationY) / anchor.horizontalFOV
+        let dy = (m.rotationX - anchor.rotationX) / anchor.verticalFOV
+        var box = anchor.crop.offsetBy(dx: CGFloat(dx), dy: CGFloat(dy))
+
+        let ratio = CGFloat(state.displayZoom / max(anchor.zoom, 0.1))
+        if abs(ratio - 1) > 0.02 {
+            box = CGRect(x: 0.5 + (box.minX - 0.5) * ratio, y: 0.5 + (box.minY - 0.5) * ratio,
+                         width: box.width * ratio, height: box.height * ratio)
+        }
+        frameBox = box
+        framer.update(box: box, zoom: state.displayZoom,
+                      maxZoom: Double(camera?.availableZoomStops.last ?? 8))
+
+        let distance = hypot(box.midX - 0.5, box.midY - 0.5)
+        let centred = distance < (frameAligned ? Tuning.alignRelease : Tuning.alignCenter)
+        let filled = box.width >= Tuning.alignSize
+        frameAligned = centred && filled
+
+        // When the target is smaller than the view, say which lens fills it.
+        zoomHint = nil
+        stepCloser = false
+        if !filled && distance < 0.12 {
+            let wanted = state.displayZoom / Double(max(box.width, 0.05))
+            let stops = (camera?.availableZoomStops ?? []).map { Double($0) }
+            if let stop = stops.filter({ $0 > state.displayZoom * 1.15 })
+                .min(by: { abs(log2($0 / wanted)) < abs(log2($1 / wanted)) }),
+               abs(log2(stop / wanted)) < 0.45 {
+                zoomHint = stop
+            } else {
+                stepCloser = true
+            }
+        }
+
+        // Tilt: people at eye level; objects on a table from 30 to 45 degrees above.
+        var delta: Double?
+        if hasSubject {
+            if subjectIsFace {
+                delta = m.elevationDegrees - Tuning.peopleTilt
+            } else if m.elevationDegrees > Tuning.levelShotLimit {
+                delta = m.elevationDegrees - Tuning.objectTilt
+            }
+        }
+        tiltDelta = delta
+        let tiltOK = delta.map { abs($0) <= Tuning.tiltTolerance } ?? true
+
+        let all = frameAligned && tiltOK
+        if all && !allAligned {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+        if all != allAligned { allAligned = all }
+    }
+
+    // MARK: - Settings pipeline
 
     private func ingest(_ stats: FrameStats) {
         guard let camera, let state = camera.deviceState() else { return }
         camera.refreshLive(state)
+        if UserDefaults.standard.bool(forKey: "showHistogram") { histogram = stats.histogram }
+        updateFrameBox()
 
         let m = motion.sample()
-        updateAim(stats, elevation: m.elevationDegrees)
-
         let aperture = Double(state.lensAperture)
         guard aperture > 0, state.exposureDuration > 0, state.iso > 0 else { return }
 
@@ -117,45 +224,6 @@ final class CoachModel: ObservableObject {
                 if token == self.requestToken { self.consider(result, from: snapshot) }
             }
         }
-    }
-
-    private func updateAim(_ stats: FrameStats, elevation: Double) {
-        guard let result = Composer.compose(stats, previousDesired: previousDesired) else {
-            aimMisses += 1
-            if aimMisses >= Tuning.aimMissesToHide && aim != nil {
-                aim = nil
-                tiltDelta = nil
-                aimAligned = false
-                allAligned = false
-                previousDesired = nil
-            }
-            return
-        }
-        aimMisses = 0
-        previousDesired = result.desired
-
-        let raw = result.aim
-        let k = Tuning.aimSmoothing
-        let point = aim.map { CGPoint(x: $0.x + (raw.x - $0.x) * k, y: $0.y + (raw.y - $0.y) * k) } ?? raw
-        aim = point
-
-        let distance = hypot(point.x - 0.5, point.y - 0.5)
-        let positionOK = distance < (aimAligned ? Tuning.aimRelease : Tuning.aimTolerance)
-        if positionOK != aimAligned { aimAligned = positionOK }
-
-        var delta: Double?
-        if let target = result.tilt,
-           !(target == Tuning.objectTilt && elevation < Tuning.flatLayElevation) {
-            delta = elevation - target
-        }
-        tiltDelta = delta
-        let tiltOK = delta.map { abs($0) <= Tuning.tiltTolerance } ?? true
-
-        let all = positionOK && tiltOK
-        if all && !allAligned {
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-        }
-        if all != allAligned { allAligned = all }
     }
 
     /// Smooths the output: a suggestion is held for at least a second unless the scene changes a lot.

@@ -1,25 +1,23 @@
 import SwiftUI
 
-/// The angle guide: a yellow phone-shaped target frame where the picture should
-/// be centred, a crosshair at the current centre, and a dashed line between them.
-/// Move the phone until the crosshair is inside the frame: it turns green.
-/// A pill under it says how far to tilt the phone up or down.
+/// The framing guide: a yellow phone-shaped frame showing the best framing,
+/// a crosshair at the current centre and a dashed line between them.
+/// Turn the phone until the + sits in the middle of the frame and zoom until
+/// it fills the screen: it turns green.
 struct AimGuide: View {
     @ObservedObject var coach: CoachModel
-    @AppStorage("language") private var language = "en"
 
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            if let aim = coach.aim {
-                let target = Self.toScreen(aim, in: size)
-                let color = coach.aimAligned ? Color.green : Color.yellow
-                let boxWidth = size.width * 0.22
-                let boxHeight = boxWidth * size.height / max(size.width, 1)
+            if let box = coach.frameBox {
+                let rect = Self.toScreen(box, in: size)
+                let target = CGPoint(x: rect.midX, y: rect.midY)
+                let color = coach.frameAligned ? Color.green : Color.yellow
 
                 ZStack {
-                    if !coach.aimAligned {
+                    if !coach.frameAligned {
                         Path { path in
                             path.move(to: center)
                             path.addLine(to: target)
@@ -27,38 +25,23 @@ struct AimGuide: View {
                         .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [5, 7]))
                     }
 
-                    RoundedRectangle(cornerRadius: 18)
-                        .stroke(color, lineWidth: 4)
-                        .frame(width: boxWidth, height: boxHeight)
+                    RoundedRectangle(cornerRadius: min(28, rect.width * 0.12))
+                        .stroke(color, lineWidth: coach.frameAligned ? 5 : 4)
+                        .frame(width: max(rect.width - 8, 20), height: max(rect.height - 8, 30))
                         .shadow(color: .black.opacity(0.4), radius: 3)
                         .position(target)
 
-                    crosshair(color: coach.aimAligned ? .green : .white)
-                        .position(center)
+                    // Small dot marking the centre of the target.
+                    Circle()
+                        .fill(color)
+                        .frame(width: 8, height: 8)
+                        .position(target)
 
-                    VStack(spacing: 6) {
-                        if coach.allAligned {
-                            pill(text: tr("Perfect, take the photo", "ممتاز، صوّر"),
-                                 systemImage: "checkmark.circle.fill", color: .green)
-                        } else {
-                            if !coach.aimAligned {
-                                pill(text: tr("Move the + into the frame", "حرّك علامة + داخل الإطار"),
-                                     systemImage: "scope", color: .yellow)
-                            }
-                            if let delta = coach.tiltDelta, abs(delta) > Tuning.tiltTolerance {
-                                let degrees = Int(abs(delta).rounded())
-                                pill(text: delta > 0
-                                        ? tr("Tilt down \(degrees)°", "ميّل للأسفل \(degrees)°")
-                                        : tr("Tilt up \(degrees)°", "ميّل للأعلى \(degrees)°"),
-                                     systemImage: delta > 0 ? "arrow.down" : "arrow.up",
-                                     color: .yellow)
-                            }
-                        }
-                    }
-                    .position(x: center.x, y: size.height * 0.62)
+                    crosshair(color: coach.frameAligned ? .green : .white)
+                        .position(center)
                 }
-                .animation(.linear(duration: 0.15), value: aim)
-                .animation(.easeOut(duration: 0.2), value: coach.aimAligned)
+                .animation(.linear(duration: 0.12), value: box)
+                .animation(.easeOut(duration: 0.2), value: coach.frameAligned)
             }
         }
         .ignoresSafeArea()
@@ -74,22 +57,60 @@ struct AimGuide: View {
         .shadow(color: .black.opacity(0.5), radius: 2)
     }
 
-    private func pill(text: String, systemImage: String, color: Color) -> some View {
+    /// The preview fills the screen with a 3:4 portrait image (aspect fill),
+    /// so the sides of the image are cropped. Map image rectangles to the screen.
+    static func toScreen(_ rect: CGRect, in size: CGSize) -> CGRect {
+        let scale = max(size.width / 3, size.height / 4)
+        let imageWidth = 3 * scale
+        let imageHeight = 4 * scale
+        let x0 = (size.width - imageWidth) / 2
+        let y0 = (size.height - imageHeight) / 2
+        return CGRect(x: x0 + rect.minX * imageWidth, y: y0 + rect.minY * imageHeight,
+                      width: rect.width * imageWidth, height: rect.height * imageHeight)
+    }
+}
+
+/// Instructions under the frame: tilt, zoom, step closer, or "perfect".
+struct GuidePills: View {
+    @ObservedObject var coach: CoachModel
+    @AppStorage("language") private var language = "en"
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if coach.allAligned {
+                pill(tr("Perfect, take the photo", "ممتاز، صوّر"), "checkmark.circle.fill", .green)
+            } else if coach.frameBox != nil {
+                if let stop = coach.zoomHint {
+                    Button {
+                        coach.setLens(stop)
+                    } label: {
+                        pill(tr("Tap to zoom to ", "اضغط للتقريب ") + RuleBasedProvider.lensLabel(stop),
+                             "plus.magnifyingglass", .yellow)
+                    }
+                } else if coach.stepCloser {
+                    pill(tr("Step closer until the frame fills the screen", "قرّب لين يعبي الإطار الشاشة"),
+                         "figure.walk", .yellow)
+                } else if !coach.frameAligned {
+                    pill(tr("Turn the phone to bring the + into the frame", "حرّك الجوال لين تدخل + في الإطار"),
+                         "scope", .yellow)
+                }
+                if let delta = coach.tiltDelta, abs(delta) > Tuning.tiltTolerance {
+                    let degrees = Int(abs(delta).rounded())
+                    pill(delta > 0 ? tr("Tilt down \(degrees)°", "ميّل للأسفل \(degrees)°")
+                                   : tr("Tilt up \(degrees)°", "ميّل للأعلى \(degrees)°"),
+                         delta > 0 ? "arrow.down" : "arrow.up", .yellow)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: coach.allAligned)
+    }
+
+    private func pill(_ text: String, _ systemImage: String, _ color: Color) -> some View {
         Label(text, systemImage: systemImage)
             .font(.footnote.weight(.bold))
             .foregroundStyle(.black)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(Capsule().fill(color))
-    }
-
-    /// The preview fills the screen with a 3:4 portrait image (aspect fill),
-    /// so the sides of the image are cropped. Map image points to screen points.
-    static func toScreen(_ point: CGPoint, in size: CGSize) -> CGPoint {
-        let scale = max(size.width / 3, size.height / 4)
-        let imageWidth = 3 * scale
-        let imageHeight = 4 * scale
-        return CGPoint(x: (size.width - imageWidth) / 2 + point.x * imageWidth,
-                       y: (size.height - imageHeight) / 2 + point.y * imageHeight)
     }
 }

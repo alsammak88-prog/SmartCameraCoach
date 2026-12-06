@@ -1,8 +1,17 @@
 import AVFoundation
 import Combine
 import CoreGraphics
+import ImageIO
 import Photos
 import UIKit
+
+/// One choice in the Format control (HEIF 12/24/48, RAW 12/48).
+struct PhotoFormat: Identifiable, Equatable {
+    let id: String          // "heif-24", "raw-48"
+    let isRaw: Bool
+    let megapixels: Int
+    var label: String { (isRaw ? "RAW " : "HEIF ") + "\(megapixels)" }
+}
 
 /// Owns the capture session. All session work happens on `sessionQueue`;
 /// published state is updated on the main queue.
@@ -19,7 +28,7 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         case running
     }
 
-    /// The live camera state, for the engine and the "Now" line.
+    /// The live camera state, for the engine and the controls.
     struct DeviceState {
         var exposureDuration: Double
         var iso: Float
@@ -31,6 +40,8 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         var bias: Float
         var biasRange: ClosedRange<Float>
         var isCustom: Bool
+        /// Field of view in degrees across the sensor's long side, at the current zoom.
+        var fieldOfView: Double
     }
 
     private struct Lens {
@@ -54,8 +65,13 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
     @Published private(set) var captureCount = 0
     @Published private(set) var toast: String?
     @Published private(set) var isCustomExposure = false
-    @Published private(set) var rawSupported = false
     @Published private(set) var live: DeviceState?
+    @Published private(set) var formatOptions: [PhotoFormat] = []
+    @Published private(set) var lastPhoto: UIImage?
+    /// 0 means automatic white balance, otherwise the locked temperature in kelvin.
+    @Published private(set) var whiteBalance = 0
+    /// nil means autofocus, otherwise the locked lens position (0 near, 1 far).
+    @Published private(set) var focusPosition: Float?
 
     let session = AVCaptureSession()
     let analyzer = SceneAnalyzer()
@@ -118,40 +134,74 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
             self.captureCount += 1
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         }
-        let wantsRaw = UserDefaults.standard.bool(forKey: "rawOn")
+        let formatID = UserDefaults.standard.string(forKey: "format") ?? "heif-12"
+        let isRaw = formatID.hasPrefix("raw")
+        let megapixels = Int(formatID.split(separator: "-").last ?? "12") ?? 12
+        let flash = UserDefaults.standard.string(forKey: "flash") ?? "off"
+
         sessionQueue.async { [weak self] in
             guard let self, self.isConfigured, self.session.isRunning else { return }
+            var note: String?
             let failure = ExceptionCatcher.catchException {
                 // The app is portrait-only, so photos are always rotated to portrait.
                 if let connection = self.photoOutput.connection(with: .video),
                    connection.isVideoRotationAngleSupported(90) {
                     connection.videoRotationAngle = 90
                 }
+
+                let rawTypes = self.photoOutput.availableRawPhotoPixelFormatTypes
+                let rawFormat = rawTypes.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) })
+                    ?? rawTypes.first(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) })
+
                 let settings: AVCapturePhotoSettings
-                if wantsRaw,
-                   let rawFormat = self.photoOutput.availableRawPhotoPixelFormatTypes
-                    .first(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }) {
-                    settings = AVCapturePhotoSettings(rawPixelFormatType: rawFormat,
-                                                      processedFormat: [AVVideoCodecKey: AVVideoCodecType.hevc])
-                    settings.photoQualityPrioritization = .speed
+                if isRaw, let rawFormat {
+                    settings = AVCapturePhotoSettings(rawPixelFormatType: rawFormat)
                 } else {
-                    settings = AVCapturePhotoSettings()
+                    if isRaw { note = tr("RAW is not available on this lens, saved as HEIF.",
+                                         "RAW غير متوفر في هذي العدسة، انحفظت HEIF.") }
+                    if self.photoOutput.availablePhotoCodecTypes.contains(.hevc) {
+                        settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
+                    } else {
+                        settings = AVCapturePhotoSettings()
+                    }
                     // Quality processing can override a manual exposure, so use speed then.
                     settings.photoQualityPrioritization = self.device?.exposureMode == .custom ? .speed : .balanced
+                }
+                settings.maxPhotoDimensions = self.dimensions(forMegapixels: megapixels)
+
+                let mode: AVCaptureDevice.FlashMode = flash == "on" ? .on : (flash == "auto" ? .auto : .off)
+                if self.photoOutput.supportedFlashModes.contains(mode) {
+                    settings.flashMode = mode
                 }
                 self.photoOutput.capturePhoto(with: settings, delegate: self)
             }
             if let failure {
-                self.showToast(tr("Could not take the photo: ", "ما قدر يصور: ") + failure, seconds: 4)
+                self.showToast(tr("Could not take the photo: ", "ما قدر يصور: ") + failure, seconds: 5)
+            } else if let note {
+                self.showToast(note, seconds: 3)
             }
         }
+    }
+
+    /// The largest photo size this lens offers at or under the chosen megapixels.
+    private func dimensions(forMegapixels megapixels: Int) -> CMVideoDimensions {
+        let limit = photoOutput.maxPhotoDimensions
+        guard let device else { return limit }
+        let options = device.activeFormat.supportedMaxPhotoDimensions
+            .filter { $0.width <= limit.width && $0.height <= limit.height }
+        func area(_ d: CMVideoDimensions) -> Double { Double(d.width) * Double(d.height) }
+        let target = Double(megapixels) * 1_000_000 * 1.12
+        let fitting = options.filter { area($0) <= target }
+        return fitting.max(by: { area($0) < area($1) })
+            ?? options.min(by: { area($0) < area($1) })
+            ?? limit
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput,
                      didFinishProcessingPhoto photo: AVCapturePhoto,
                      error: Error?) {
         if let error {
-            showToast(tr("Could not take the photo: ", "ما قدر يصور: ") + error.localizedDescription, seconds: 4)
+            showToast(tr("Could not take the photo: ", "ما قدر يصور: ") + error.localizedDescription, seconds: 5)
             return
         }
         guard let data = photo.fileDataRepresentation() else {
@@ -172,37 +222,68 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         pendingLock.lock()
         let entry = pending.removeValue(forKey: resolvedSettings.uniqueID)
         pendingLock.unlock()
-        guard let entry, entry.processed != nil || entry.raw != nil else { return }
+        guard let entry, let any = entry.processed ?? entry.raw else { return }
+        if let thumbnail = Self.thumbnail(from: any) {
+            DispatchQueue.main.async { self.lastPhoto = thumbnail }
+        }
         save(processed: entry.processed, raw: entry.raw)
     }
 
     private func save(processed: Data?, raw: Data?) {
+        // RAW goes to Photos as a .dng file (adding it as raw bytes fails with error 3300).
+        var rawURL: URL?
+        if let raw {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString)
+                .appendingPathExtension("dng")
+            do {
+                try raw.write(to: url)
+                rawURL = url
+            } catch {
+                showToast(tr("Could not save RAW: ", "ما انحفظ RAW: ") + error.localizedDescription, seconds: 5)
+                if processed == nil { return }
+            }
+        }
+
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
             guard let self else { return }
             guard status == .authorized || status == .limited else {
                 self.showToast(tr("Allow Photos access in Settings to save pictures.",
                                   "اسمح بالوصول للصور من الإعدادات لحفظ الصور."), seconds: 4)
+                if let rawURL { try? FileManager.default.removeItem(at: rawURL) }
                 return
             }
             PHPhotoLibrary.shared().performChanges({
                 let request = PHAssetCreationRequest.forAsset()
                 let rawOptions = PHAssetResourceCreationOptions()
-                rawOptions.uniformTypeIdentifier = "com.adobe.raw-image"
+                rawOptions.shouldMoveFile = true
                 if let processed {
                     request.addResource(with: .photo, data: processed, options: nil)
-                    if let raw { request.addResource(with: .alternatePhoto, data: raw, options: rawOptions) }
-                } else if let raw {
-                    request.addResource(with: .photo, data: raw, options: rawOptions)
+                    if let rawURL { request.addResource(with: .alternatePhoto, fileURL: rawURL, options: rawOptions) }
+                } else if let rawURL {
+                    request.addResource(with: .photo, fileURL: rawURL, options: rawOptions)
                 }
             }, completionHandler: { success, error in
+                if let rawURL { try? FileManager.default.removeItem(at: rawURL) }
                 if success {
                     self.showToast(tr("Saved to Photos", "انحفظت في الصور"))
                 } else {
                     self.showToast(tr("Could not save: ", "ما انحفظت: ")
-                                   + (error?.localizedDescription ?? "unknown error"), seconds: 4)
+                                   + (error?.localizedDescription ?? "unknown error"), seconds: 5)
                 }
             })
         }
+    }
+
+    private static func thumbnail(from data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 240,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
     }
 
     private func showToast(_ message: String, seconds: Double = 2) {
@@ -247,11 +328,11 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         DispatchQueue.main.async { self.displayZoom = shown }
 
         if switched {
-            // A new camera starts in auto: carry the user's exposure choice over.
+            // A new camera starts in auto: carry the user's choices over.
             if let custom = lastCustom { applyCustom(custom) } else { applyBias(lastBias) }
-            let raw = photoOutput.availableRawPhotoPixelFormatTypes
-                .contains(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) })
-            DispatchQueue.main.async { self.rawSupported = raw }
+            applyWhiteBalance(whiteBalanceSnapshot())
+            DispatchQueue.main.async { self.focusPosition = nil }
+            updatePhotoOutputLimits()
         }
     }
 
@@ -275,6 +356,93 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         return false
     }
 
+    /// Biggest photo size for this lens, and ProRAW on where the lens supports it.
+    private func updatePhotoOutputLimits() {
+        guard let device else { return }
+        func area(_ d: CMVideoDimensions) -> Double { Double(d.width) * Double(d.height) }
+        let largest = device.activeFormat.supportedMaxPhotoDimensions.max(by: { area($0) < area($1) })
+        _ = ExceptionCatcher.catchException {
+            if let largest { self.photoOutput.maxPhotoDimensions = largest }
+            if self.photoOutput.isAppleProRAWSupported && !self.photoOutput.isAppleProRAWEnabled {
+                self.photoOutput.isAppleProRAWEnabled = true
+            }
+        }
+    }
+
+    // MARK: - Focus and white balance
+
+    /// Tap to focus (and meter, unless exposure is manual) at a device point (0 to 1).
+    func focus(at point: CGPoint) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.device else { return }
+            do { try device.lockForConfiguration() } catch { return }
+            _ = ExceptionCatcher.catchException {
+                if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = point }
+                if device.isFocusModeSupported(.autoFocus) { device.focusMode = .autoFocus }
+                if device.exposureMode != .custom, device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = point
+                    device.exposureMode = .continuousAutoExposure
+                }
+            }
+            device.unlockForConfiguration()
+            DispatchQueue.main.async { self.focusPosition = nil }
+        }
+    }
+
+    /// nil: continuous autofocus. Otherwise lock the lens at a position (0 near, 1 far).
+    func setFocus(_ position: Float?) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.device else { return }
+            do { try device.lockForConfiguration() } catch { return }
+            let failure = ExceptionCatcher.catchException {
+                if let position, device.isLockingFocusWithCustomLensPositionSupported {
+                    device.setFocusModeLocked(lensPosition: min(max(position, 0), 1), completionHandler: nil)
+                } else {
+                    if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5) }
+                    if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+                }
+            }
+            device.unlockForConfiguration()
+            if let failure {
+                self.showToast(tr("Could not change focus: ", "ما قدر يغير التركيز: ") + failure, seconds: 4)
+                return
+            }
+            let manual = position != nil && device.isLockingFocusWithCustomLensPositionSupported
+            DispatchQueue.main.async { self.focusPosition = manual ? position : nil }
+        }
+    }
+
+    /// 0: automatic. Otherwise a colour temperature in kelvin.
+    func setWhiteBalance(_ kelvin: Int) {
+        DispatchQueue.main.async { self.whiteBalance = kelvin }
+        sessionQueue.async { [weak self] in self?.applyWhiteBalance(kelvin) }
+    }
+
+    private var storedWhiteBalance = 0
+    private func whiteBalanceSnapshot() -> Int { storedWhiteBalance }
+
+    /// Runs on `sessionQueue`.
+    private func applyWhiteBalance(_ kelvin: Int) {
+        storedWhiteBalance = kelvin
+        guard let device else { return }
+        do { try device.lockForConfiguration() } catch { return }
+        let failure = ExceptionCatcher.catchException {
+            if kelvin > 0, device.isLockingWhiteBalanceWithCustomDeviceGainsSupported {
+                let values = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(temperature: Float(kelvin), tint: 0)
+                var gains = device.deviceWhiteBalanceGains(for: values)
+                let top = device.maxWhiteBalanceGain
+                gains.redGain = min(max(gains.redGain, 1), top)
+                gains.greenGain = min(max(gains.greenGain, 1), top)
+                gains.blueGain = min(max(gains.blueGain, 1), top)
+                device.setWhiteBalanceModeLocked(with: gains, completionHandler: nil)
+            } else if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+                device.whiteBalanceMode = .continuousAutoWhiteBalance
+            }
+        }
+        device.unlockForConfiguration()
+        if let failure { showToast(tr("Could not change white balance: ", "ما قدر يغير توازن الأبيض: ") + failure, seconds: 4) }
+    }
+
     // MARK: - Exposure
 
     /// Reads the live camera state for the suggestion engine.
@@ -294,6 +462,10 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         let maxDuration = CMTimeGetSeconds(format.maxExposureDuration)
         guard minDuration > 0, maxDuration >= minDuration else { return nil }
 
+        let baseFOV = Double(format.videoFieldOfView) * .pi / 180
+        let zoom = max(Double(device.videoZoomFactor), 1)
+        let fov = 2 * atan(tan(baseFOV / 2) / zoom) * 180 / .pi
+
         return DeviceState(
             exposureDuration: CMTimeGetSeconds(device.exposureDuration),
             iso: device.iso,
@@ -304,7 +476,8 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
             displayZoom: Double(device.videoZoomFactor * activeBase),
             bias: device.exposureTargetBias,
             biasRange: device.minExposureTargetBias...max(device.minExposureTargetBias, device.maxExposureTargetBias),
-            isCustom: device.exposureMode == .custom
+            isCustom: device.exposureMode == .custom,
+            fieldOfView: fov > 0 ? fov : 70
         )
     }
 
@@ -437,25 +610,32 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
 
     private func configureSession() throws {
         session.beginConfiguration()
-        defer { session.commitConfiguration() }
 
         session.sessionPreset = .photo
 
-        guard let primary = Self.bestBackCamera() else { throw CameraError.noCamera }
+        guard let primary = Self.bestBackCamera() else {
+            session.commitConfiguration()
+            throw CameraError.noCamera
+        }
         lenses = Self.physicalLenses(of: primary)
-        guard let start = lens(forDisplay: 1) else { throw CameraError.noCamera }
-
-        let input = try AVCaptureDeviceInput(device: start.device)
-        guard session.canAddInput(input) else { throw CameraError.cannotAddInput }
+        guard let start = lens(forDisplay: 1),
+              let input = try? AVCaptureDeviceInput(device: start.device),
+              session.canAddInput(input) else {
+            session.commitConfiguration()
+            throw CameraError.cannotAddInput
+        }
         session.addInput(input)
         currentInput = input
         activeLock.withLock { activeLens = start }
 
-        guard session.canAddOutput(photoOutput) else { throw CameraError.cannotAddOutput }
+        guard session.canAddOutput(photoOutput) else {
+            session.commitConfiguration()
+            throw CameraError.cannotAddOutput
+        }
         session.addOutput(photoOutput)
         photoOutput.maxPhotoQualityPrioritization = .quality
 
-        // Frames for the scene analyzer (luma plane only is read).
+        // Frames for the scene analyzer and the framing guide.
         videoOutput.videoSettings = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         ]
@@ -464,6 +644,9 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         if session.canAddOutput(videoOutput) {
             session.addOutput(videoOutput)
         }
+        session.commitConfiguration()
+
+        updatePhotoOutputLimits()
 
         let device = start.device
         let factor = min(max(1 / start.base, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
@@ -475,14 +658,36 @@ final class CameraManager: NSObject, ObservableObject, AVCapturePhotoCaptureDele
         let highest = lenses.last.map { $0.base * $0.device.maxAvailableVideoZoomFactor } ?? 1
         let stops = Self.displayZoomStops.filter { $0 >= lowest - 0.01 && $0 <= highest + 0.01 }
         let shown = factor * start.base
-        let raw = photoOutput.availableRawPhotoPixelFormatTypes
-            .contains(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) })
+        let formats = makeFormatOptions(for: device)
 
         DispatchQueue.main.async {
             self.availableZoomStops = stops
             self.displayZoom = shown
-            self.rawSupported = raw
+            self.formatOptions = formats
+            let saved = UserDefaults.standard.string(forKey: "format")
+            if saved == nil || !formats.contains(where: { $0.id == saved }) {
+                UserDefaults.standard.set(formats.first(where: { !$0.isRaw && $0.megapixels == 24 })?.id
+                                          ?? formats.first?.id ?? "heif-12", forKey: "format")
+            }
         }
+    }
+
+    /// HEIF at each size the main camera offers, and RAW 12/48 when RAW is available.
+    private func makeFormatOptions(for device: AVCaptureDevice) -> [PhotoFormat] {
+        let standard = [12, 24, 48]
+        let sizes = device.activeFormat.supportedMaxPhotoDimensions.map { d -> Int in
+            let mp = Double(d.width) * Double(d.height) / 1_000_000
+            return standard.min(by: { abs(Double($0) - mp) < abs(Double($1) - mp) }) ?? 12
+        }
+        let unique = Array(Set(sizes)).sorted()
+        var result = unique.map { PhotoFormat(id: "heif-\($0)", isRaw: false, megapixels: $0) }
+        if !photoOutput.availableRawPhotoPixelFormatTypes.isEmpty {
+            for mp in [12, 48] where unique.contains(mp) {
+                result.append(PhotoFormat(id: "raw-\(mp)", isRaw: true, megapixels: mp))
+            }
+        }
+        if result.isEmpty { result = [PhotoFormat(id: "heif-12", isRaw: false, megapixels: 12)] }
+        return result
     }
 
     private static func bestBackCamera() -> AVCaptureDevice? {

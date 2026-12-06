@@ -12,6 +12,10 @@ final class MotionSensor: ObservableObject {
         var elevationDegrees: Double = 0
         var rotationRate: Double = 0
         var stillSeconds: Double = 0
+        /// Total rotation since start (radians) around the device x axis (tilt)
+        /// and y axis (pan), integrated from the gyroscope.
+        var rotationX: Double = 0
+        var rotationY: Double = 0
     }
 
     @Published private(set) var roll: Double = 0
@@ -23,6 +27,7 @@ final class MotionSensor: ObservableObject {
     private var latest = Sample()
     private var lastMovement = Date()
     private var lastPublish = Date.distantPast
+    private var lastTimestamp: TimeInterval = 0
 
     init() {
         queue.maxConcurrentOperationCount = 1
@@ -30,7 +35,7 @@ final class MotionSensor: ObservableObject {
 
     func start() {
         guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
-        manager.deviceMotionUpdateInterval = 1.0 / 20
+        manager.deviceMotionUpdateInterval = 1.0 / 60
         manager.startDeviceMotionUpdates(to: queue) { [weak self] motion, _ in
             guard let self, let motion else { return }
             self.handle(motion)
@@ -59,6 +64,12 @@ final class MotionSensor: ObservableObject {
         let rate = (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot()
 
         lock.lock()
+        if lastTimestamp > 0 {
+            let dt = min(0.1, max(0, motion.timestamp - lastTimestamp))
+            latest.rotationX += r.x * dt
+            latest.rotationY += r.y * dt
+        }
+        lastTimestamp = motion.timestamp
         if rate > Tuning.stillRate { lastMovement = Date() }
         latest.rollDegrees = roll
         latest.elevationDegrees = elevation

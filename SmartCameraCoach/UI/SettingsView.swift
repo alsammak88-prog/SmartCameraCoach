@@ -1,13 +1,11 @@
 import SwiftUI
 
-/// Settings screen (spec section 4).
+/// Settings screen (spec section 4). Camera controls live in the controls grid.
 struct SettingsView: View {
-    @ObservedObject var camera: CameraManager
     @Environment(\.dismiss) private var dismiss
 
     @AppStorage("autoApply") private var autoApply = false
-    @AppStorage("showGrid") private var showGrid = true
-    @AppStorage("rawOn") private var rawOn = false
+    @AppStorage("showGuide") private var showGuide = true
     @AppStorage("tipDetail") private var tipDetail = "beginner"
     @AppStorage("language") private var language = "en"
 
@@ -15,15 +13,8 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle(tr("Auto-apply suggestions", "تطبيق الاقتراحات تلقائيا"), isOn: $autoApply)
-                    Toggle(tr("Rule-of-thirds grid", "شبكة الأثلاث"), isOn: $showGrid)
-                    Toggle(tr("Save RAW with each photo", "حفظ RAW مع كل صورة"), isOn: $rawOn)
-                        .disabled(!camera.rawSupported)
-                    if !camera.rawSupported {
-                        Text(tr("RAW is not available on this camera.", "RAW غير متوفر في هذي الكاميرا."))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
+                    Toggle(tr("Framing guide (yellow frame)", "دليل الزاوية (الإطار الأصفر)"), isOn: $showGuide)
+                    Toggle(tr("Auto-apply suggested settings", "تطبيق الإعدادات المقترحة تلقائيا"), isOn: $autoApply)
                 }
                 Section {
                     Picker(tr("Tip detail", "مستوى التفاصيل"), selection: $tipDetail) {

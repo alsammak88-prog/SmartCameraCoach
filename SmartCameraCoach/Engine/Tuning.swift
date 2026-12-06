@@ -68,13 +68,19 @@ enum Tuning {
     static let glareFraction = 0.06
     static let maxTips = 2
 
-    // MARK: Angle guide (yellow target frame)
-    static let aimSmoothing: CGFloat = 0.5               // weight of the newest aim point
-    static let aimTolerance: CGFloat = 0.045             // aligned when the centre is this close
-    static let aimRelease: CGFloat = 0.07                // stays aligned until it drifts this far
-    static let aimMissesToHide = 4                       // frames without a subject before hiding
+    // MARK: Framing guide (yellow target frame)
+    static let framingInterval: TimeInterval = 1.2       // seconds between framing searches
+    static let framingWidth: CGFloat = 360               // pixels of the colour frame that is scored
+    static let framingScales: [CGFloat] = [0.85, 0.7, 0.55]  // candidate crop sizes (1 = current view)
+    static let framingAestheticCount = 8                 // best candidates scored by Apple's aesthetics model
+    static let aestheticWeight = 0.5
+    static let framingKeepMargin = 0.08                  // a new framing must beat the current one by this
+    static let alignCenter: CGFloat = 0.05               // aligned when the frame centre is this close
+    static let alignRelease: CGFloat = 0.08
+    static let alignSize: CGFloat = 0.82                 // and the target frame fills this much of the view
+    static let framingMissesToHide = 2
     static let objectTilt = -35.0                        // degrees: looking down at food and objects
     static let peopleTilt = 0.0                          // eye level
-    static let tiltTolerance = 10.0
-    static let flatLayElevation = -70.0                  // pointing straight down is a choice, leave it
+    static let tiltTolerance = 12.0
+    static let levelShotLimit = -15.0                    // object tilt advice only when shooting flatter than this
 }

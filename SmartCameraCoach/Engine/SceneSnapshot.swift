@@ -14,6 +14,7 @@ struct FrameStats: Equatable {
     var glareFraction: Double = 0
     var faces: [CGRect] = []
     var subjectRect: CGRect?
+    var histogram: [Double] = []              // 32 luma bins, largest bin = 1
 
     var hasSubject: Bool { subjectLuma != nil && backgroundLuma != nil }
 }

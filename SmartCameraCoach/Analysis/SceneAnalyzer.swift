@@ -14,6 +14,9 @@ final class SceneAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     let queue = DispatchQueue(label: "SmartCameraCoach.analysis")
     /// Called on the analysis queue.
     var onStats: ((FrameStats) -> Void)?
+    /// Hands a frame to the framing guide about once a second (analysis queue).
+    var onFrame: ((CVPixelBuffer) -> Void)?
+    private var lastFrameHandOff: CFTimeInterval = 0
 
     private var lastTick: CFTimeInterval = 0
     private var tickCount = 0
@@ -26,9 +29,13 @@ final class SceneAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                        didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         let now = CACurrentMediaTime()
+        guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        if now - lastFrameHandOff >= Tuning.framingInterval {
+            lastFrameHandOff = now
+            onFrame?(buffer)
+        }
         guard now - lastTick >= Tuning.analysisInterval else { return }
         lastTick = now
-        guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         analyze(buffer)
     }
 
@@ -47,7 +54,9 @@ final class SceneAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         var clipped = 0
         var crushed = 0
         var white = 0
+        var bins = [Double](repeating: 0, count: 32)
         for value in grid {
+            bins[Int(value) >> 3] += 1
             sum += Int(value)
             if value >= 250 { clipped += 1 }
             if value <= 5 { crushed += 1 }
@@ -59,6 +68,8 @@ final class SceneAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         stats.clippedFraction = Double(clipped) / count
         stats.crushedFraction = Double(crushed) / count
         stats.whiteFraction = Double(white) / count
+        let peak = max(bins.max() ?? 1, 1)
+        stats.histogram = bins.map { $0 / peak }
 
         // Vision: faces and attention saliency on every pass.
         var faces: [CGRect] = []
