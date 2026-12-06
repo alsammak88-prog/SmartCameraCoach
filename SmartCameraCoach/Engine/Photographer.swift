@@ -112,6 +112,20 @@ enum Photographer {
     - Coffee, drinks, food: light from the side or behind at a low angle shows texture and steam. \
     A cup reads best from table level or slightly above; a flat plate from above. Turn the handle to the side. \
     Keep the crema or foam visible.
+    - Pour-over (V60): shoot at eye level or slightly low, 45 degrees to the side, so the stream, the bloom and \
+    the dripper shape show. Side light at about 45 degrees; put a darker wall or surface behind the dripper so \
+    steam is visible against it. The best moment is mid-bloom, about ten seconds into the pour. Keep the kettle \
+    and the carafe in one frame; leave empty space on the side the stream comes from.
+    - Espresso: the crema fades within 30 seconds, so set the angle and lock focus on the cup rim before the shot \
+    finishes. Best angle is about 45 degrees looking down into the cup with the portafilter spout at the top of \
+    the frame; use a straight top-down only to show the crema swirl. A white cup on a dark surface, or a dark cup \
+    on a light one, gives contrast. Rim light from behind and to the side makes the crema glow.
+    - Latte art: light from the side or soft from above, high contrast between foam and coffee, shot from slightly above.
+    - Coffee corner: it is a styled still life. Use natural window light from the side, never overhead lamps. \
+    Group items in threes of different heights (machine, grinder, cups or plant), keep empty space around them, \
+    remove loose clutter and cables, and keep the colours to two or three tones. Shoot straight on at the height of \
+    the counter so the lines stay vertical, and step back and use 2x only to flatten the perspective, not to crowd it.
+    - Coffee mood: warm and slightly dark with soft contrast looks cosy; do not burn the highlights on the cup rim or the steam.
     - Products and packages: keep the label readable and not burnt out; light from the front or side.
     - People: eyes sharp and on the upper third, light from the front or side on the face, never a window behind them.
     - Children: get down to their eye level and shoot many frames.
