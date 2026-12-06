@@ -60,9 +60,9 @@ enum Photographer {
 
     static func plan(for image: CGImage, elevation: Double, zoom: Double, arabic: Bool) async -> ShotPlan? {
         guard isAvailable else { return nil }
-        let language = arabic
-            ? "Write the text and tip fields in short, simple Kuwaiti Arabic."
-            : "Write the text and tip fields in short, simple English."
+        // Apple Intelligence does not support Arabic yet, so the plan is always in English.
+        _ = arabic
+        let language = "Write the text and tip fields in short, simple English."
         let instructions = """
         You are a professional photographer standing next to a beginner who holds an iPhone. \
         You see the live camera view. Find the main subject and plan the best photo of it. \
