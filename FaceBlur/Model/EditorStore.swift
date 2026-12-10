@@ -107,6 +107,8 @@ final class EditorStore: ObservableObject {
     private func describeSelection() {
         guard let item = selected else { status = nil; return }
         let n = item.faces.filter { !$0.manual }.count
+        let saveAs = item.sourceLabel == item.format.label ? item.format.label : "\(item.sourceLabel) → saves as \(item.format.label)"
+        defer { status = (status ?? "") + "  ·  " + saveAs }
         switch n {
         case 0: status = "No faces found. Use Add Area to cover one by hand."
         case 1: status = "Found 1 face. Tap a frame to turn it off or on."
@@ -157,12 +159,14 @@ final class EditorStore: ObservableObject {
         for (i, item) in list.enumerated() {
             status = list.count > 1 ? "Saving \(i + 1) of \(list.count)…" : "Saving…"
             let data = await Task.detached(priority: .userInitiated) {
-                r.jpeg(r.apply(item.full, faces: item.faces, settings: s))
+                r.encode(r.apply(item.full, faces: item.faces, settings: s), item: item)
             }.value
             guard let data else { continue }
+            let options = PHAssetResourceCreationOptions()
+            options.originalFilename = "FaceBlur_\(Int(Date().timeIntervalSince1970))_\(i + 1).\(item.format.ext)"
             do {
                 try await PHPhotoLibrary.shared().performChanges {
-                    PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
+                    PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: options)
                 }
                 saved += 1
             } catch {
@@ -183,10 +187,10 @@ final class EditorStore: ObservableObject {
         let s = settings
         let r = renderer
         let data = await Task.detached(priority: .userInitiated) {
-            r.jpeg(r.apply(item.full, faces: item.faces, settings: s))
+            r.encode(r.apply(item.full, faces: item.faces, settings: s), item: item)
         }.value
         guard let data else { return nil }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("FaceBlur-\(Int(Date().timeIntervalSince1970)).jpg")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("FaceBlur-\(Int(Date().timeIntervalSince1970)).\(item.format.ext)")
         do {
             try data.write(to: url)
             return url

@@ -20,7 +20,7 @@ struct ContentView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    PhotosPicker(selection: $picks, matching: .images) {
+                    PhotosPicker(selection: $picks, matching: .images, preferredItemEncoding: .current) {
                         Image(systemName: "plus")
                     }
                     .disabled(store.working)
@@ -112,7 +112,7 @@ struct EmptyStateView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
-            PhotosPicker(selection: $picks, matching: .images) {
+            PhotosPicker(selection: $picks, matching: .images, preferredItemEncoding: .current) {
                 Label("Choose Photos", systemImage: "photo.on.rectangle")
                     .font(.headline)
                     .padding(.horizontal, 20)

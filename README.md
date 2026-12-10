@@ -4,7 +4,8 @@ Personal iPhone app that blurs faces in photos. Everything runs on the phone: fa
 Apple's on-device Vision framework and covered with Core Image. No photo is uploaded anywhere, and
 the saved copies carry no location or camera metadata.
 
-v0.1: pick several photos, automatic face detection, six styles (Documentary, News, Tone, Pixel,
+v0.2: saves in the original format at the highest quality (JPEG, HEIC, PNG, TIFF; DNG/ProRAW as 16-bit TIFF),
+keeping colour space and camera metadata but removing location.
 Soft Pixel, Black), oval or rectangle, strength and area sliders, tap a frame to turn it off or on,
 Add Area to cover any spot by hand, save one or all to Photos, share.
 

@@ -103,10 +103,22 @@ final class BlurRenderer: @unchecked Sendable {
         context.createCGImage(img, from: img.extent.integral)
     }
 
-    /// JPEG with no metadata copied from the original (location and camera details are dropped).
-    func jpeg(_ img: CIImage) -> Data? {
-        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-        return context.jpegRepresentation(of: img, colorSpace: space, options: [quality: 0.92])
+    /// Encodes the full-size result in the original's format at the highest quality,
+    /// keeping its colour space, bit depth and metadata (location removed).
+    func encode(_ img: CIImage, item: PhotoItem) -> Data? {
+        if item.deep, let d = write(img, item: item, format: .RGBA16) { return d }
+        return write(img, item: item, format: .RGBA8)
+    }
+
+    private func write(_ img: CIImage, item: PhotoItem, format: CIFormat) -> Data? {
+        guard let cg = context.createCGImage(img, from: img.extent.integral, format: format, colorSpace: item.colorSpace) else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, item.format.uti as CFString, 1, nil) else { return nil }
+        var props = item.metadata
+        props[kCGImagePropertyOrientation as String] = 1
+        if item.format.lossy { props[kCGImageDestinationLossyCompressionQuality as String] = 1.0 }
+        CGImageDestinationAddImage(dest, cg, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
     }
 }
