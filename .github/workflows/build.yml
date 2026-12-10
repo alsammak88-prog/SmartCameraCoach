@@ -51,7 +51,7 @@ jobs:
           ls -lh FaceBlur.ipa
 
       - name: Upload IPA
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: FaceBlur-ipa
           path: FaceBlur.ipa
