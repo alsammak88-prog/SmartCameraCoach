@@ -1,0 +1,58 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main, faceblur]
+  workflow_dispatch:
+
+jobs:
+  build:
+    # Xcode 27 image: macOS 27 on Apple Silicon, includes the iOS 27 SDKs.
+    runs-on: xcode-27
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Show Xcode and SDKs
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build app (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project FaceBlur.xcodeproj \
+            -scheme FaceBlur \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        run: |
+          APP=build/Build/Products/Release-iphoneos/FaceBlur.app
+          test -d "$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry FaceBlur.ipa Payload
+          ls -lh FaceBlur.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: FaceBlur-ipa
+          path: FaceBlur.ipa
+          retention-days: 14

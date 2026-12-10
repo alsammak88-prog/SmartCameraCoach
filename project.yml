@@ -1,0 +1,39 @@
+name: FaceBlur
+
+options:
+  bundleIdPrefix: com.personal
+  deploymentTarget:
+    iOS: "27.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  FaceBlur:
+    type: application
+    platform: iOS
+    sources:
+      - path: FaceBlur
+    info:
+      path: FaceBlur/Info.plist
+      properties:
+        CFBundleDisplayName: Face Blur
+        NSPhotoLibraryAddUsageDescription: Face Blur saves the blurred copies of your photos to your Photos library.
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.FaceBlur
+        TARGETED_DEVICE_FAMILY: "1"
+
+schemes:
+  FaceBlur:
+    build:
+      targets:
+        FaceBlur: all
